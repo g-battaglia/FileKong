@@ -11,7 +11,7 @@ gpu = ["iced/wgpu"]
 [dependencies]
 filekong-core.workspace = true
 filekong-providers.workspace = true
-iced = { version = "0.14", default-features = false, features = ["tokio", "crisp", "svg", "image-without-codecs", "x11", "wayland", "linux-theme-detection"] }
+iced = { version = "0.14", default-features = false, features = ["tokio", "advanced", "crisp", "svg", "image-without-codecs", "x11", "wayland", "linux-theme-detection"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 rfd = "0.18"
 rusqlite = { version = "0.37", features = ["bundled"] }

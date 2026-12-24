@@ -13,10 +13,40 @@ use queue::{Access, Item, State};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use storage::{Appearance, Library, Panel, Settings, Store};
 
+/// The interface family. macOS never exposes San Francisco under a public name.
+const UI_FONT: iced::Font = if cfg!(target_os = "macos") {
+    iced::Font::with_name(SYSTEM_FAMILY)
+} else {
+    iced::Font::DEFAULT
+};
+/// Internal family name of the variable system font on macOS.
+const SYSTEM_FAMILY: &str = ".SF NS";
+
+/// The text engine matches weights against static faces only, so a semibold title
+/// would fall back to an unrelated family. Register that weight of the variable font.
+#[cfg(target_os = "macos")]
+fn register_semibold() {
+    use iced::advanced::graphics::text::{cosmic_text::Weight, font_system};
+    let Ok(mut fonts) = font_system().write() else {
+        return;
+    };
+    let db = fonts.raw().db_mut();
+    let regular = db.faces().find(|face| {
+        face.weight == Weight::NORMAL && face.families.iter().any(|(name, _)| name == SYSTEM_FAMILY)
+    });
+    if let Some(mut face) = regular.cloned() {
+        face.weight = Weight::SEMIBOLD;
+        db.push_face_info(face);
+    }
+}
+
 /// Starts with no network sessions. The operating system owns window decorations.
 fn main() -> iced::Result {
+    #[cfg(target_os = "macos")]
+    register_semibold();
     iced::application(App::boot, App::update, App::view)
         .title("FileKong")
+        .default_font(UI_FONT)
         .subscription(App::subscriptions)
         .theme(App::theme)
         .window(window::Settings {

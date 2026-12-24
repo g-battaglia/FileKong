@@ -45,7 +45,7 @@ fn logo<'a>(size: u32) -> Ui<'a> {
 fn title<'a>(label: impl Into<String>, size: u32) -> iced::widget::Text<'a> {
     text(label.into()).size(size).font(iced::Font {
         weight: iced::font::Weight::Semibold,
-        ..iced::Font::DEFAULT
+        ..UI_FONT
     })
 }
 /// A secondary label suitable for the sidebar and grouped forms.
