@@ -86,11 +86,11 @@ fn right_click_targets() {
         Some((10, Folder::Remote(RemotePath::default())))
     );
     let _ = app.update(Message::Back);
-    click(&mut app, 95., 182., Button::Right);
+    click(&mut app, 95., 226., Button::Right);
     let child = RemotePath::default().child("Photos").unwrap();
     assert!(matches!(&app.menu, Some((Menu::Directory(Folder::Remote(p)), _)) if p == &child));
     let _ = app.update(Message::CloseMenu);
-    click(&mut app, 32., 182., Button::Left);
+    click(&mut app, 32., 226., Button::Left);
     assert!(app.tabs[0].tree.loading(&child));
     assert!(!app.tabs[0].pane.busy);
 }

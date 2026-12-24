@@ -231,6 +231,17 @@ impl App {
                 self.jobs.remove(index);
             }
             JobAction::Signal(_) => {}
+            JobAction::Reveal => {
+                let path = item.job.local.clone();
+                return Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || reveal(&path))
+                            .await
+                            .map_err(|e| e.to_string())?
+                    },
+                    Message::Saved,
+                );
+            }
             JobAction::First => {
                 let item = self.jobs.remove(index);
                 self.jobs.insert(0, item);
@@ -254,5 +265,22 @@ impl App {
             }
         }
         Task::batch([self.save(false), self.schedule()])
+    }
+}
+
+/// Shows a finished download without opening it. The path is passed as one argument.
+fn reveal(path: &std::path::Path) -> Result<(), String> {
+    let mut command = if cfg!(target_os = "macos") {
+        let mut open = std::process::Command::new("/usr/bin/open");
+        open.arg("-R").arg(path);
+        open
+    } else {
+        let mut open = std::process::Command::new("xdg-open");
+        open.arg(path.parent().unwrap_or(path));
+        open
+    };
+    match command.status() {
+        Ok(status) if status.success() => Ok(()),
+        _ => Err("Elemento non trovato: forse è stato spostato o eliminato".into()),
     }
 }

@@ -3,22 +3,6 @@ use super::*;
 use iced::widget::{column, text::Wrapping};
 use update::folders::Folder;
 
-/// Compact file size, distinguishing unknown length from an empty file.
-fn bytes(n: u64) -> String {
-    let mut value = n as f64;
-    for unit in ["B", "KB", "MB", "GB", "TB"] {
-        if value < 1000.0 {
-            return if unit == "B" {
-                format!("{n} B")
-            } else {
-                format!("{value:.1} {unit}").replace('.', ",")
-            };
-        }
-        value /= 1000.;
-    }
-    format!("{value:.1} PB")
-}
-
 /// Provides a dedicated folder-up action without populating the list with `..`.
 fn parent(pane: &Pane, side: Side) -> String {
     if side == Side::Local {
@@ -74,6 +58,7 @@ pub(super) fn browser(app: &App) -> Ui<'_> {
         if app.size.width >= 850. || p.protocol.insecure() {
             toolbar = toolbar.push(text(p.protocol.to_string()).size(12).style(muted));
         }
+        toolbar = toolbar.push(icon_button(EJECT, "Disconnetti", Some(Message::Disconnect)));
         toolbar = toolbar.push(icon_button(
             "M12 5v14M5 12h14",
             "Nuova connessione",
@@ -195,20 +180,7 @@ pub(super) fn browser(app: &App) -> Ui<'_> {
     if sidebar_open {
         row![outline::sidebar(app, tab), frame].height(Fill).into()
     } else {
-        frame
-            .push(rule::horizontal(1))
-            .push(
-                container(
-                    row![
-                        text(p.host.as_str()).size(12).style(muted),
-                        space().width(Fill),
-                        tool("Disconnetti", Message::Disconnect)
-                    ]
-                    .align_y(Center),
-                )
-                .padding([2, 10]),
-            )
-            .into()
+        frame.into()
     }
 }
 /// A single fixed-height column header; arrows express sort direction without color.
@@ -226,57 +198,104 @@ fn heading(p: &Pane, side: Side, sort: Sort, label: &str) -> Ui<'static> {
         .on_press(Message::Sort(side, sort))
         .into()
 }
-/// Keep the trailing folders accessible even when the path is deeper than the pane.
+/// One clickable step of the path, sized to its label.
+fn crumb<'a>(label: impl Into<Ui<'a>>, action: Message) -> Ui<'a> {
+    button(label)
+        .padding([3, 6])
+        .style(|theme, status| {
+            let mut style = quiet(theme, status);
+            style.border = border::rounded(6);
+            style
+        })
+        .on_press(action)
+        .into()
+}
+/// An address field: the root is always one click away, then the innermost folders.
 fn crumbs(pane: &Pane, side: Side, width: f32) -> Ui<'_> {
-    let mut parts = Vec::new();
-    let max = if width > 650. {
-        3
-    } else if width > 420. {
-        2
-    } else {
-        1
+    let open = |path: &Path| Message::Navigate(side, Navigation::Open, path.display().to_string());
+    let (glyph, label) = match side {
+        Side::Remote => (SERVER, "Radice"),
+        Side::Local => ("M4 5h16v11H4zM2 20h20", "Computer"),
     };
-    let mut path = Path::new(&pane.path);
-    for _ in 0..max {
-        let label = path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or(if side == Side::Remote { "/" } else { "Locale" });
-        let message = if parts.is_empty() && side == Side::Remote {
+    let current = Path::new(&pane.path);
+    let folders: Vec<_> = current
+        .ancestors()
+        .filter_map(|path| Some((path, path.file_name()?.to_string_lossy())))
+        .collect();
+    let max = match width {
+        w if w > 650. => 3,
+        w if w > 420. => 2,
+        _ => 1,
+    };
+    let root = icon(glyph, 15, |theme| theme.palette().primary);
+    let mut line = row![].align_y(Center);
+    line = if folders.is_empty() {
+        line.push(crumb(
+            row![root, text(label).size(13)].align_y(Center).spacing(7),
+            open(Path::new("/")),
+        ))
+    } else {
+        line.push(crumb(root, open(Path::new("/"))))
+    };
+    let arrow = || {
+        icon("M9 6l6 6-6 6", 10, |theme| {
+            muted(theme).color.unwrap_or_default()
+        })
+    };
+    if folders.len() > max {
+        line = line.push(arrow()).push(text(" … ").size(13).style(muted));
+    }
+    // Navigation, reload and search take a constant part of a wide pane.
+    let used = if width > 530. { 330. } else { 160. };
+    let room = ((width - used) / max.min(folders.len()).max(1) as f32 - 24.).max(40.);
+    for (index, (path, name)) in folders.iter().take(max).enumerate().rev() {
+        let label = text(names::fit(name, room, 13.).into_owned())
+            .size(13)
+            .wrapping(Wrapping::None);
+        // The current folder opens the editable path instead of navigating to itself.
+        let action = if index == 0 && side == Side::Remote {
             Message::Action(Action::Path)
         } else {
-            Message::Navigate(side, Navigation::Open, path.display().to_string())
+            open(path)
         };
-        parts.push((label, message));
-        let Some(parent) = path.parent() else {
-            break;
-        };
-        path = parent;
+        line = line.push(arrow()).push(crumb(label, action));
     }
-    let mut row = row![].align_y(Center);
-    for (i, (name, action)) in parts.into_iter().rev().enumerate() {
-        if i > 0 {
-            row = row.push(text("›").style(muted).size(14));
-        }
-        row = row.push(
-            container(
-                button(text(name).size(13).wrapping(Wrapping::None))
-                    .padding([5, 6])
-                    .clip(true)
-                    .style(quiet)
-                    .on_press(action),
-            )
-            .max_width((width / 5.).max(85.)),
-        );
-    }
-    container(row).width(Fill).clip(true).into()
+    container(line).width(Fill).clip(true).into()
+}
+/// Recessed background shared by the address field and other passive wells.
+fn well(theme: &Theme) -> container::Style {
+    container::background(tone(theme, color!(0xf1f1f4), color!(0x313134)))
+        .border(border::rounded(8))
+}
+/// The search field keeps the native text input and paints its symbol on top.
+fn search<'a>(pane: &'a Pane, side: Side, placeholder: &'static str) -> Ui<'a> {
+    let field = text_input(placeholder, &pane.query)
+        .style(input_style)
+        .id(match side {
+            Side::Local => "local-search",
+            Side::Remote => "search",
+        })
+        .size(13)
+        .padding(iced::Padding::from([6.5, 9.]).left(29))
+        .on_input(move |s| Message::Filter(side, s));
+    let lens = icon(
+        "M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0ZM15 15l6 6",
+        14,
+        |theme| muted(theme).color.unwrap_or_default(),
+    );
+    iced::widget::stack![
+        field,
+        container(lens)
+            .center_y(Fill)
+            .padding(iced::Padding::ZERO.left(9))
+    ]
+    .into()
 }
 /// Creates only the visible row widgets, using spacers to maintain the scroll range.
 fn table(app: &App, side: Side, width: f32) -> Ui<'_> {
     let Some(p) = app.pane(side) else {
         return space().into();
     };
-    let local = side == Side::Local;
     let go = |how, path: String| Message::Navigate(side, how, path);
     let up = parent(p, side);
     let path = row![
@@ -295,12 +314,22 @@ fn table(app: &App, side: Side, width: f32) -> Ui<'_> {
             "Cartella superiore",
             (up != p.path).then(|| go(Navigation::Open, up))
         ),
-        crumbs(p, side, width),
-        icon_button(
-            "M20 11a8 8 0 1 0-2 7M20 4v7h-7",
-            "Aggiorna",
-            (!p.busy).then(|| go(Navigation::Reload, String::new()))
+        space().width(5),
+        container(
+            row![
+                crumbs(p, side, width),
+                icon_button(
+                    "M20 11a8 8 0 1 0-2 7M20 4v7h-7",
+                    "Aggiorna",
+                    (!p.busy).then(|| go(Navigation::Reload, String::new()))
+                )
+            ]
+            .align_y(Center)
         )
+        .center_y(30)
+        .padding(iced::Padding::ZERO.left(3))
+        .width(Fill)
+        .style(well)
     ]
     .align_y(Center);
     let placeholder = match (app.settings.panel, side) {
@@ -308,15 +337,16 @@ fn table(app: &App, side: Side, width: f32) -> Ui<'_> {
         (Panel::Split, Side::Remote) => "Cerca sul server",
         _ => "Cerca qui",
     };
-    let filter = text_input(placeholder, &p.query)
-        .style(input_style)
-        .id(if local { "local-search" } else { "search" })
-        .size(14)
-        .padding(7)
-        .on_input(move |s| Message::Filter(side, s));
-    let mut top = column![].spacing(4);
+    let filter = search(p, side, placeholder);
+    let mut top = column![].spacing(6);
     if width > 530. {
-        top = top.push(path.push(filter.width(170)));
+        top = top.push(
+            path.push(
+                container(filter)
+                    .width(180)
+                    .padding(iced::Padding::ZERO.left(8)),
+            ),
+        );
     } else {
         top = top.push(path).push(filter);
     }
@@ -334,6 +364,8 @@ fn table(app: &App, side: Side, width: f32) -> Ui<'_> {
     }
     let height = if app.settings.compact { 26. } else { 32. };
     let range = p.visible(app.size.height, height);
+    // Width left for the name after the icon, the paddings and the optional columns.
+    let room = width - 66. - if show_size { 104. } else { 0. } - if show_dates { 135. } else { 0. };
     let mut rows = column![space().height(range.start as f32 * height)];
     for &index in &p.rows[range.clone()] {
         let item = &p.entries[index];
@@ -343,9 +375,20 @@ fn table(app: &App, side: Side, width: f32) -> Ui<'_> {
         } else {
             include_bytes!("../../assets/file.svg")
         };
-        let name = container(text(&item.name).size(14).wrapping(Wrapping::None))
-            .width(Fill)
-            .clip(true);
+        let short = names::fit(&item.name, room, 14.);
+        let whole = matches!(short, std::borrow::Cow::Borrowed(_));
+        let mut name: Ui = text(short.into_owned())
+            .size(14)
+            .wrapping(Wrapping::None)
+            .into();
+        if !whole {
+            name = tooltip(name, text(&item.name).size(12), tooltip::Position::Bottom)
+                .padding(6)
+                .delay(Duration::from_millis(700))
+                .style(hint)
+                .into();
+        }
+        let name = container(name).width(Fill).clip(true);
         let mut line = row![
             svg(svg::Handle::from_memory(icon)).width(21).height(19),
             name
@@ -526,162 +569,4 @@ fn inspector(pane: &Pane) -> Ui<'_> {
         .height(Fill)
         .style(rail)
         .into()
-}
-/// What a job is doing now, with the total whenever the server reported one.
-fn status(item: &Item) -> String {
-    let sample = *item.progress.borrow();
-    match &item.state {
-        State::Ready => "In coda".into(),
-        State::Working if *item.control.borrow() == Control::Paused => "In pausa".into(),
-        State::Working => {
-            let speed = bytes(sample.speed);
-            match item.job.size.filter(|total| *total > 0) {
-                Some(total) => format!("{} di {} · {speed}/s", bytes(sample.bytes), bytes(total)),
-                None => format!("{} · {speed}/s", bytes(sample.bytes)),
-            }
-        }
-        State::Failed(error) => error.clone(),
-        State::Conflict => "Esiste già".into(),
-        State::Cancelled => "Annullato".into(),
-        State::Done => "Completato".into(),
-        State::Restored => "Interrotto".into(),
-    }
-}
-/// File name first, destination and progress below; only relevant commands on the right.
-fn transfer(item: &Item) -> Ui<'_> {
-    let job = &item.job;
-    let (arrow, name, target) = if job.direction == Direction::Upload {
-        let name = job.local.file_name().unwrap_or(job.local.as_os_str());
-        (
-            "M12 19V5M6 11l6-6 6 6",
-            name.to_string_lossy().into_owned(),
-            job.remote.parent().as_str().to_owned(),
-        )
-    } else {
-        let folder = job.local.parent().unwrap_or(&job.local);
-        (
-            "M12 5v14M6 13l6 6 6-6",
-            job.remote.name().to_owned(),
-            folder.display().to_string(),
-        )
-    };
-    let label = column![
-        text(name).size(13).wrapping(Wrapping::None),
-        text(format!("{} · in {target}", status(item)))
-            .size(11.5)
-            .style(muted)
-            .wrapping(Wrapping::None)
-    ]
-    .spacing(2);
-    let mut line = row![
-        icon(arrow, 15, |theme| theme.palette().primary),
-        container(label).width(Fill).clip(true)
-    ]
-    .align_y(Center)
-    .spacing(9);
-    let act = |action| Message::Job(item.id, action);
-    let symbol = |path, label, action| icon_button(path, label, Some(act(action)));
-    let word = |label: &str, action| tool(label, act(action));
-    match item.state {
-        State::Working => {
-            if let Some(total) = job.size.filter(|total| *total > 0) {
-                let done = item.progress.borrow().bytes as f32 / total as f32;
-                let bar = progress_bar(0.0..=1.0, done).girth(5).style(|theme| {
-                    let mut style = progress_bar::primary(theme);
-                    style.background = tone(theme, color!(0xd9d9de), color!(0x4a4a4e)).into();
-                    style.border = border::rounded(3);
-                    style
-                });
-                line = line.push(container(bar).width(140));
-            }
-            let (path, label, signal) = if *item.control.borrow() == Control::Paused {
-                ("M8 5v14l11-7Z", "Riprendi", Control::Running)
-            } else {
-                ("M9 5v14M15 5v14", "Pausa", Control::Paused)
-            };
-            line = line
-                .push(symbol(path, label, JobAction::Signal(signal)))
-                .push(symbol(CROSS, "Annulla", JobAction::Signal(Control::Cancel)));
-        }
-        State::Conflict => {
-            if job.direction == Direction::Download && !job.directory {
-                line = line.push(word("Sostituisci", JobAction::Replace));
-            }
-            line = line
-                .push(word("Conserva entrambi", JobAction::KeepBoth))
-                .push(word("Salta", JobAction::Dismiss));
-        }
-        State::Ready => {
-            line = line.push(word("Priorità", JobAction::First)).push(symbol(
-                CROSS,
-                "Annulla",
-                JobAction::Dismiss,
-            ));
-        }
-        State::Failed(_) | State::Restored => {
-            line = line.push(word("Ricomincia", JobAction::Retry)).push(symbol(
-                CROSS,
-                "Rimuovi",
-                JobAction::Dismiss,
-            ));
-        }
-        State::Done | State::Cancelled => {
-            line = line.push(symbol(CROSS, "Rimuovi", JobAction::Dismiss));
-        }
-    }
-    line.height(40).into()
-}
-/// Shows just the current job unless the user expands the queue.
-pub(super) fn queue(app: &App) -> Ui<'_> {
-    let active = app.jobs.iter().filter(|j| j.pending()).count();
-    let expanded = app.settings.queue;
-    let current = app
-        .jobs
-        .iter()
-        .position(|j| j.pending())
-        .unwrap_or_else(|| app.jobs.len().saturating_sub(1));
-    let items = app
-        .jobs
-        .iter()
-        .enumerate()
-        .filter(|(index, _)| expanded || *index == current)
-        .map(|(_, item)| transfer(item));
-    let height = if expanded {
-        (app.jobs.len() as f32 * 40.).min(app.size.height * 0.27)
-    } else {
-        40.
-    };
-    let arrow = if expanded {
-        "M6 9l6 6 6-6"
-    } else {
-        "M6 15l6-6 6 6"
-    };
-    let toggle = button(
-        row![
-            icon(arrow, 13, ink),
-            title("Trasferimenti", 13),
-            text(active.to_string()).size(12).style(muted)
-        ]
-        .align_y(Center)
-        .spacing(7),
-    )
-    .padding([6, 8])
-    .style(quiet)
-    .on_press(Message::Set(OptionKey::Queue));
-    let items = iced::widget::Column::with_children(items).width(Fill);
-    let gutter = iced::Padding::ZERO.right(if expanded { 12 } else { 0 });
-    let list = scroller(container(items).padding(gutter));
-    column![
-        rule::horizontal(1),
-        container(
-            row![
-                container(toggle).padding([5, 0]),
-                list.width(Fill).height(height)
-            ]
-            .spacing(14),
-        )
-        .padding([5, 10])
-        .style(rail)
-    ]
-    .into()
 }

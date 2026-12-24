@@ -41,10 +41,14 @@ fn destination<'a>(app: &App, path: &RemotePath, label: Ui<'a>) -> Ui<'a> {
 }
 
 /// Clip long names in the rail and reveal the full path on hover.
-fn label<'a>(path: &RemotePath, icon: Ui<'a>, name: &str) -> Ui<'a> {
-    let caption = container(text(name.to_string()).size(13).wrapping(Wrapping::None))
-        .width(Fill)
-        .clip(true);
+fn label<'a>(path: &RemotePath, icon: Ui<'a>, name: &str, indent: f32) -> Ui<'a> {
+    let caption = container(
+        text(names::fit(name, SIDEBAR as f32 - 56. - indent, 13.).into_owned())
+            .size(13)
+            .wrapping(Wrapping::None),
+    )
+    .width(Fill)
+    .clip(true);
     let content = row![icon, caption]
         .align_y(Center)
         .spacing(7)
@@ -86,10 +90,7 @@ fn branch<'a>(app: &App, tab: &Tab, path: &RemotePath, depth: usize) -> Ui<'a> {
         .style(quiet)
         .on_press(Message::Branch(path.clone()));
     let (icon, name) = if depth == 0 {
-        (
-            connections::symbol("M4 3h16v7H4zM4 14h16v7H4zM7 6.5h1M7 17.5h1", false),
-            tab.access.profile.host.as_str(),
-        )
+        (connections::symbol(SERVER, false), "Radice")
     } else {
         (
             svg(svg::Handle::from_memory(
@@ -102,10 +103,11 @@ fn branch<'a>(app: &App, tab: &Tab, path: &RemotePath, depth: usize) -> Ui<'a> {
         )
     };
     let selected = tab.pane.path == path.as_str();
+    let indent = depth.min(7) as f32 * 12.;
     let row = row![
-        space().width((depth.min(7) * 12) as u32),
+        space().width(indent),
         disclosure,
-        destination(app, path, label(path, icon, name))
+        destination(app, path, label(path, icon, name, 20. + indent))
     ]
     .align_y(Center)
     .height(tree::HEIGHT);
@@ -143,6 +145,55 @@ fn outline<'a>(app: &App, tab: &Tab) -> Ui<'a> {
         .into()
 }
 
+/// The connection and its eject button stay in place while the folders below scroll.
+fn server<'a>(profile: &Profile) -> Ui<'a> {
+    let insecure = profile.protocol.insecure();
+    let mode = if insecure || profile.user.is_empty() {
+        profile.protocol.to_string()
+    } else {
+        format!("{} · {}", profile.protocol, profile.user)
+    };
+    let address = format!("{}:{}", profile.host, profile.port);
+    let room = SIDEBAR as f32 - 104.;
+    let caption = column![
+        title(names::fit(&profile.host, room, 13.), 13).wrapping(Wrapping::None),
+        text(names::fit(&mode, room, 11.5).into_owned())
+            .size(11.5)
+            .wrapping(Wrapping::None)
+            .style(move |theme| if insecure {
+                text::Style {
+                    color: Some(tone(theme, color!(0xb25900), color!(0xffb14a))),
+                }
+            } else {
+                muted(theme)
+            })
+    ]
+    .spacing(1);
+    let caption = tooltip(
+        container(caption).width(Fill).clip(true),
+        text(address).size(12),
+        tooltip::Position::Bottom,
+    )
+    .padding(6)
+    .delay(Duration::from_millis(750))
+    .style(hint);
+    container(
+        row![
+            connections::symbol(SERVER, false),
+            caption,
+            icon_button(EJECT, "Disconnetti", Some(Message::Disconnect))
+        ]
+        .align_y(Center)
+        .spacing(9),
+    )
+    .padding(iced::Padding::from([6, 4]).left(10))
+    .style(|theme| {
+        container::background(tone(theme, Color::WHITE, color!(0x39393c)))
+            .border(border::rounded(10).width(0.8).color(line(theme)))
+    })
+    .into()
+}
+
 /// A single continuous surface underneath native macOS window controls.
 pub(super) fn sidebar<'a>(app: &App, tab: &Tab) -> Ui<'a> {
     let profile = &tab.access.profile;
@@ -154,7 +205,7 @@ pub(super) fn sidebar<'a>(app: &App, tab: &Tab) -> Ui<'a> {
     let mut shortcuts = column![destination(
         app,
         &profile.folder,
-        label(&profile.folder, home, "Inizio")
+        label(&profile.folder, home, "Inizio", 0.)
     )];
     for b in app.library.bookmarks.iter().filter(|b| b.server == id) {
         let icon = connections::symbol("M12 2 15 8l7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1Z", false);
@@ -163,7 +214,7 @@ pub(super) fn sidebar<'a>(app: &App, tab: &Tab) -> Ui<'a> {
         } else {
             b.path.name()
         };
-        shortcuts = shortcuts.push(destination(app, &b.path, label(&b.path, icon, name)));
+        shortcuts = shortcuts.push(destination(app, &b.path, label(&b.path, icon, name, 0.)));
     }
     let connect = button(
         row![
@@ -177,24 +228,15 @@ pub(super) fn sidebar<'a>(app: &App, tab: &Tab) -> Ui<'a> {
     .padding([7, 6])
     .style(quiet)
     .on_press(Message::Form(None));
-    let footer = row![
-        text(profile.protocol.to_string())
-            .size(12)
-            .style(muted)
-            .width(Fill)
-            .wrapping(Wrapping::None),
-        tool("Disconnetti", Message::Disconnect)
-    ]
-    .align_y(Center);
     let rail = container(column![
         header,
+        server(profile),
         section("Preferiti"),
         container(scroller(shortcuts)).max_height(87),
         section("Cartelle"),
         outline(app, tab),
-        connect,
         rule::horizontal(1),
-        footer
+        container(connect).padding(iced::Padding::ZERO.top(5))
     ])
     .padding(iced::Padding::from([0, 10]).bottom(5))
     .width(Fill)

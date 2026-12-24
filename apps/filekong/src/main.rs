@@ -198,6 +198,8 @@ enum JobAction {
     KeepBoth,
     /// Prioritize a queued job.
     First,
+    /// Select the downloaded item in the desktop file manager.
+    Reveal,
     /// Remove an inactive job.
     Dismiss,
 }
@@ -311,6 +313,8 @@ enum Message {
     Open(Side, usize),
     /// Open the menu for the clicked row, preserving an existing group selection.
     Context(Side, usize),
+    /// Forget finished and cancelled copies, never the files.
+    ClearJobs,
     /// Escape pressed inside a text field closes the sheet that contains it.
     Cancel,
     /// Dismiss a context menu without acting on the underlying row.
@@ -488,7 +492,7 @@ impl App {
         } else {
             Palette {
                 background: color!(0xffffff),
-                text: color!(0x18243c),
+                text: color!(0x1d1d1f),
                 primary: color!(0x006ee6),
                 success: color!(0x087960),
                 ..Palette::LIGHT

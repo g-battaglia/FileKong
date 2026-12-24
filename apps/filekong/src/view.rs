@@ -16,9 +16,11 @@ use std::path::Path;
 mod connections;
 mod context;
 mod files;
+mod names;
 mod outline;
 mod sheets;
 mod tools;
+mod transfers;
 
 /// The same width is used when the sidebar is embedded in the browser.
 const SIDEBAR: u32 = 224;
@@ -28,6 +30,10 @@ type Ui<'a> = Element<'a, Message>;
 /// Three sliders: preferences for the current window.
 const SLIDERS: &str =
     "M3 6h5m4 0h9M3 12h11m4 0h3M3 18h4m4 0h10M8 4v4h4V4ZM14 10v4h4v-4ZM7 16v4h4v-4Z";
+/// Eject symbol, the desktop convention for leaving a mounted server.
+const EJECT: &str = "M12 5 4.5 14h15ZM4.5 19h15";
+/// A server, or the topmost folder it exposes.
+const SERVER: &str = "M4 3h16v7H4zM4 14h16v7H4zM7 6.5h1M7 17.5h1";
 /// Closes or cancels the item it belongs to.
 const CROSS: &str = "M6 6l12 12M18 6 6 18";
 
@@ -39,6 +45,22 @@ fn tone(theme: &Theme, light: Color, dark: Color) -> Color {
         light
     }
 }
+/// Compact file size, distinguishing unknown length from an empty file.
+fn bytes(n: u64) -> String {
+    let mut value = n as f64;
+    for unit in ["B", "KB", "MB", "GB", "TB"] {
+        if value < 1000.0 {
+            return if unit == "B" {
+                format!("{n} B")
+            } else {
+                format!("{value:.1} {unit}").replace('.', ",")
+            };
+        }
+        value /= 1000.;
+    }
+    format!("{value:.1} PB")
+}
+
 /// Original app mark; Iced caches the SVG by its contents.
 fn logo<'a>(size: u32) -> Ui<'a> {
     svg(svg::Handle::from_memory(
@@ -316,7 +338,7 @@ pub(super) fn window(app: &App) -> Ui<'_> {
         );
     }
     if !connecting && !app.jobs.is_empty() {
-        frame = frame.push(files::queue(app));
+        frame = frame.push(transfers::panel(app));
     }
     // Keep the browser at the same widget-tree position while a sheet is open.
     // This preserves scroll offsets in both panes and the directory outline.

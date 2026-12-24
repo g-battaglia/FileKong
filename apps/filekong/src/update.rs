@@ -592,6 +592,7 @@ impl App {
                 }
             }
             Message::Job(id, action) => return self.job_action(id, action),
+            Message::ClearJobs => self.jobs.retain(Item::pending),
             Message::Finished(id, state) => return self.finished(id, state),
             Message::Event(event) => return self.event(event),
             Message::Close => {
