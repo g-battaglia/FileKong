@@ -1,7 +1,9 @@
 //! `FileKong` domain types. No network library or windowing dependencies.
 
+mod compare;
 mod path;
 mod transfer;
+pub use compare::{Comparison, compare};
 
 pub use path::{RemotePath, checked_name, collision_key};
 use serde::{Deserialize, Serialize};

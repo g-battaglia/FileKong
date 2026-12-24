@@ -154,6 +154,28 @@ impl Session {
         }
     }
 
+    /// Fetches a small file for an on-demand preview on a disposable connection.
+    ///
+    /// # Errors
+    /// Rejects oversized bodies even if a server advertised a shorter length.
+    pub async fn preview(&mut self, path: &RemotePath, limit: u32) -> Result<Vec<u8>> {
+        use tokio::io::AsyncReadExt;
+        let (input, out) = tokio::io::duplex(64 * 1024);
+        let receive = async move {
+            let mut bytes = Vec::new();
+            input
+                .take(u64::from(limit) + 1)
+                .read_to_end(&mut bytes)
+                .await?;
+            if bytes.len() > limit as usize {
+                return Err(Error::Invalid("File troppo grande per l’anteprima"));
+            }
+            Ok(bytes)
+        };
+        let (_, bytes) = tokio::try_join!(self.read(path, out), receive)?;
+        Ok(bytes)
+    }
+
     /// Reads the server stream and confirms protocol completion before returning.
     async fn read(&mut self, path: &RemotePath, mut out: DuplexStream) -> Result<()> {
         match &mut self.0 {

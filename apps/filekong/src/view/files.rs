@@ -163,6 +163,7 @@ pub(super) fn browser(app: &App) -> Ui<'_> {
         .iter()
         .any(|b| b.server == p.id() && b.path.as_str() == tab.pane.path);
     let mut bottom = row![
+        tool("Azioni…", Message::Tools(None)),
         tool("Nuova cartella", Message::Action(Action::Folder)),
         tool(
             if pinned {
@@ -339,7 +340,11 @@ fn table(app: &App, side: Side, width: f32) -> Ui<'_> {
             mouse_area(line)
                 .on_press(Message::Select(side, index))
                 .on_double_click(Message::Open(side, index))
-                .on_right_press(Message::Select(side, index)),
+                .on_right_press(if local {
+                    Message::Select(side, index)
+                } else {
+                    Message::Tools(Some(index))
+                }),
         );
     }
     rows = rows.push(space().height((p.rows.len() - range.end) as f32 * height));
@@ -399,6 +404,12 @@ fn inspector(pane: &Pane) -> Ui<'_> {
         }
         if let Some(mode) = item.mode {
             details = details.push(text(format!("Permessi: {mode:o}")));
+        }
+        if !item.directory && !item.link {
+            details = details.push(tool(
+                "Anteprima",
+                Message::Inspect(update::tools::Inspect::Preview),
+            ));
         }
         details = details.push(primary("Scarica", Message::Copy(Direction::Download)));
     } else {

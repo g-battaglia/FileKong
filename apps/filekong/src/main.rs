@@ -73,6 +73,8 @@ enum Page {
     Files,
     /// Resettable visual preferences.
     View,
+    /// Contextual file actions and inspection results.
+    Tools,
     /// Confirmation for a remote action.
     Action(Action),
     /// Explicit decision when work is still queued.
@@ -225,6 +227,16 @@ enum Message {
     Select(Side, usize),
     /// Open a folder, or show details for a file.
     Open(Side, usize),
+    /// Open the contextual tools for the selection.
+    Tools(Option<usize>),
+    /// Inspect the current item or folder.
+    Inspect(update::tools::Inspect),
+    /// Complete an inspection if still current.
+    Report(u64, Arc<update::tools::Report>),
+    /// Confirm copies of absent files in the requested direction.
+    Apply(Option<Direction>),
+    /// Copy the selected full remote path.
+    Clipboard,
     /// Open a remote operation dialog.
     Action(Action),
     /// Confirm a pending action.
@@ -297,6 +309,8 @@ struct App {
     notice: Option<String>,
     /// Editable text for the current remote operation.
     value: String,
+    /// Current read-only inspection and cancellation handle.
+    tools: update::tools::Tools,
     /// Window dimensions in logical pixels.
     size: iced::Size,
 }
@@ -342,6 +356,7 @@ impl App {
                 jobs: vec![],
                 notice: None,
                 value: String::new(),
+                tools: Default::default(),
                 size: iced::Size::new(1080.0, 720.0),
             },
             Task::batch([load, iced::system::theme().map(Message::SystemTheme)]),

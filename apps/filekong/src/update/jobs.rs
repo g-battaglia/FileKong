@@ -133,7 +133,7 @@ impl App {
         self.enqueue(jobs)
     }
     /// Adds a whole selection before dispatching to preserve user ordering.
-    fn enqueue(&mut self, jobs: Vec<Job>) -> Task<Message> {
+    pub(super) fn enqueue(&mut self, jobs: Vec<Job>) -> Task<Message> {
         if jobs.is_empty() {
             return Task::none();
         }

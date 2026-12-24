@@ -14,6 +14,7 @@ use iced::{
 use std::path::Path;
 
 mod files;
+mod tools;
 
 /// A native widget tree, never web content.
 type Ui<'a> = Element<'a, Message>;
@@ -111,6 +112,7 @@ pub(super) fn window(app: &App) -> Ui<'_> {
         Page::Files => files::browser(app),
         Page::View => preferences(app),
         Page::Action(action) => dialog(app, action),
+        Page::Tools => tools::page(app),
         Page::Closing => {
             let description = "Puoi attendere o salvare la coda. I trasferimenti interrotti dovranno essere riavviati manualmente.";
             let buttons = row![back(), primary("Salva la coda ed esci", Message::Exit)].spacing(8);

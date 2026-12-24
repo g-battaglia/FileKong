@@ -7,6 +7,7 @@ use tokio::sync::watch;
 
 mod jobs;
 mod navigation;
+pub(crate) mod tools;
 
 impl App {
     /// Issues a process-unique identifier, including across closed tabs.
@@ -325,6 +326,7 @@ impl App {
                 return self.connected(token, access, result);
             }
             Message::Back => {
+                self.tools = tools::Tools::default();
                 self.notice = None;
                 self.form.busy = false;
                 self.form.token = self.token();
@@ -354,7 +356,11 @@ impl App {
             }
             Message::Bookmark => return self.bookmark(),
             Message::Favorite(index) => return self.favorite(index),
-            Message::Navigate(side, how, path) => return self.navigate(side, how, path),
+            Message::Navigate(side, how, path) => {
+                self.page = Page::Files;
+                self.tools = tools::Tools::default();
+                return self.navigate(side, how, path);
+            }
             Message::Listed(token, path, how, result) => {
                 return self.listed(token, path, how, result);
             }
@@ -396,6 +402,34 @@ impl App {
                 }
             }
             Message::Open(side, index) => return self.open(side, index),
+            Message::Tools(index) => {
+                if let Some(index) = index
+                    && let Some(pane) = self.pane_mut(Side::Remote)
+                {
+                    pane.select(index, false, false);
+                }
+                self.page = Page::Tools;
+                self.tools = tools::Tools::default();
+                self.value.clear();
+            }
+            Message::Inspect(kind) => return self.inspect(kind),
+            Message::Report(token, report) => {
+                if self.tools.token == token {
+                    self.tools.task = None;
+                    self.tools.report = Some(report);
+                }
+            }
+            Message::Apply(direction) => return self.apply_plan(direction),
+            Message::Clipboard => {
+                if let Some(pane) = self.pane(Side::Remote)
+                    && let Some(entry) = pane.one()
+                    && let Ok(path) =
+                        RemotePath::try_from(pane.path.clone()).and_then(|p| p.child(&entry.name))
+                {
+                    self.page = Page::Files;
+                    return iced::clipboard::write(path.as_str().to_owned());
+                }
+            }
             Message::Action(action) => {
                 if let Some(tab) = self.tabs.get(self.active) {
                     self.value = match action {
@@ -418,7 +452,10 @@ impl App {
                     return self.reload(Side::Remote);
                 }
             }
-            Message::Copy(direction) => return self.copy(direction),
+            Message::Copy(direction) => {
+                self.page = Page::Files;
+                return self.copy(direction);
+            }
             Message::Upload(tab, path, files) => return self.upload(tab, path, files),
             Message::Download(tab, path, files, local) => {
                 if let Some(local) = local {
