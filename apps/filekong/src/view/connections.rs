@@ -150,15 +150,17 @@ pub(super) fn sidebar(app: &App, home: bool) -> Ui<'_> {
     if recent {
         body = body.push(tool("Cancella recenti", Message::ClearHistory));
     }
+    // The native macOS window controls sit above the first 44 points. Let
+    // AppKit clip the outer corners; an inset outline would cross the buttons.
     let sidebar = container(body.spacing(6))
-        .padding(iced::Padding::from([0, 9]).bottom(10))
+        .padding(iced::Padding::from([0, 12]).bottom(12))
+        .width(Fill)
+        .height(Fill)
+        .style(rail);
+    row![sidebar, rule::vertical(1)]
         .width(SIDEBAR)
         .height(Fill)
-        .style(|theme| container::Style {
-            border: border::rounded(18).width(0.65).color(line(theme)),
-            ..rail(theme)
-        });
-    container(sidebar).padding(8).height(Fill).into()
+        .into()
 }
 /// Balanced groups, with one hairline border around the group instead of each label.
 fn group<'a>(body: impl Into<Ui<'a>>) -> Ui<'a> {

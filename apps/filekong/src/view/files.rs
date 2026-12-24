@@ -88,12 +88,7 @@ pub(super) fn browser(app: &App) -> Ui<'_> {
     if sidebar_open {
         body = body.push(connections::sidebar(app, false));
     }
-    let available = app.size.width
-        - if sidebar_open {
-            SIDEBAR as f32 + 16.
-        } else {
-            0.
-        };
+    let available = app.size.width - if sidebar_open { SIDEBAR as f32 } else { 0. };
     let ratio = if split {
         app.settings.split.clamp(32, 68)
     } else {
