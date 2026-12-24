@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=FileKong
+Type=Application
+Comment=Browse servers and transfer files
+Comment[it]=Esplora server e trasferisci file
+Exec=filekong
+Icon=filekong
+Terminal=false
+Categories=Network;FileTransfer;

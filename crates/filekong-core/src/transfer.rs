@@ -89,8 +89,11 @@ pub async fn pump(
         }
         // read and write are cancellation-safe; never restart a partial write_all.
         let n = tokio::select! {
-            result=input.read(&mut buf)=>result?,
-            changed=control.changed()=>{changed.map_err(|_|Error::Cancelled)?;continue;}
+            result = input.read(&mut buf) => result?,
+            changed = control.changed() => {
+                changed.map_err(|_| Error::Cancelled)?;
+                continue;
+            }
         };
         if n == 0 {
             break;
@@ -104,8 +107,16 @@ pub async fn pump(
         let mut offset = 0;
         while offset < n {
             tokio::select! {
-                result=output.write(&buf[offset..n])=>{let written=result?;if written==0{return Err(Error::Invalid("Scrittura interrotta"));} offset+=written;},
-                changed=control.changed()=>{if changed.is_err() || *control.borrow()==Control::Cancel{return Err(Error::Cancelled);}}
+                result = output.write(&buf[offset..n]) => {
+                    let written = result?;
+                    if written == 0 { return Err(Error::Invalid("Scrittura interrotta")); }
+                    offset += written;
+                }
+                changed = control.changed() => {
+                    if changed.is_err() || *control.borrow() == Control::Cancel {
+                        return Err(Error::Cancelled);
+                    }
+                }
             }
         }
         if limit > 0 {
@@ -137,6 +148,44 @@ pub async fn pump(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    /// Exercises 64-bit counters without allocating a 10 GiB fixture or touching disk.
+    async fn ten_gib_stream() -> Result<()> {
+        let size = 10_u64 << 30;
+        let (_owner, control) = watch::channel(Control::Running);
+        let (progress, _) = watch::channel(Progress::default());
+        let input = tokio::io::repeat(0x51).take(size);
+        let count = pump(input, tokio::io::sink(), Some(size), control, &progress, 0).await?;
+        assert_eq!(count, size);
+        assert_eq!(progress.borrow().bytes, size);
+        Ok(())
+    }
+
+    #[tokio::test]
+    /// A pause must not consume input, and resuming must preserve every byte.
+    async fn pause_and_resume() -> Result<()> {
+        let (owner, control) = watch::channel(Control::Paused);
+        let (progress, _) = watch::channel(Progress::default());
+        let mut output = Vec::new();
+        let copy = pump(
+            &b"contents"[..],
+            &mut output,
+            Some(8),
+            control,
+            &progress,
+            0,
+        );
+        tokio::pin!(copy);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(5), &mut copy)
+                .await
+                .is_err()
+        );
+        owner.send_replace(Control::Running);
+        assert_eq!(copy.await?, 8);
+        Ok(())
+    }
+
     #[tokio::test]
     /// Short reads must fail even when the peer reported a clean EOF.
     async fn check_size_and_cancel() {

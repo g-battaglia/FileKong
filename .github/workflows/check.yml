@@ -22,3 +22,7 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
       - run: cargo build -p filekong --locked
+      - uses: astral-sh/setup-uv@v6
+      - run: uv run tests/servers.py
+      - if: runner.os == 'Linux'
+        run: bash packaging/linux.sh
