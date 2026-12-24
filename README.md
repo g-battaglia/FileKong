@@ -11,7 +11,7 @@ A native desktop file transfer client for **macOS and Linux**, built with Rust a
 1. Choose **Nuova connessione**, select the protocol and enter the address. Use the separate password field, never a password in a URL.
 2. Open **Avanzate** for an initial folder, an SSH private key, a private CA or FTP active mode. For SFTP, leaving both password and key empty selects the SSH agent.
 3. Select **Connetti**. On first SSH contact, compare the displayed fingerprint with one obtained independently from the server administrator. Do not accept a mismatch.
-4. In the sidebar, click a disclosure arrow to expand a remote folder without leaving the current directory. Click the folder name to open it. **Inizio** returns to the initial folder. The bookmark button adds the current folder to this server’s favorites.
+4. In the sidebar, click a disclosure arrow to expand a remote folder without leaving the current directory. Click the folder name to open it. **Inizio** returns to the initial folder. The bookmark button adds the current folder to this server’s favorites. The eject button beside the server name disconnects.
 5. Right-click empty space and choose **Nuova cartella…** or press **⇧⌘N** on macOS (**Ctrl+Shift+N** on Linux). Right-click a sidebar folder to create inside it directly. S3 prefixes appear when you upload an object, not as empty folders.
 6. Select a file and choose **Scarica** to download, or **Carica** to upload. The split-pane icon (**Affianca**) puts a local folder alongside the server. **Azioni** (•••) opens a menu with the commands for the current selection, recursive search (**⇧⌘F**, or **Ctrl+Shift+F** on Linux) and folder comparison.
 
@@ -32,7 +32,7 @@ Successful sessions appear under **Recenti**. Pin an endpoint with **Aggiungi ai
 
 - Independent server tabs, searchable lists, multi-selection, hidden files, sorting, compact rows and optional metadata columns.
 - Right-click a file (or Control-click on macOS) for actions on the current selection. Review up to 100 items per deletion. Remote deletion is permanent and never recursive. Local items go to the system Trash (requires `gio` on Linux). If Trash is unavailable, FileKong leaves them in place.
-- File and directory transfers with bounded buffers, pause, cancellation, queue priority, per-server concurrency and bandwidth settings. Interrupted jobs can be restarted manually after reopening the app.
+- File and directory transfers with bounded buffers, pause, cancellation, queue priority, per-server concurrency and bandwidth settings. The transfer panel shows progress and remaining time, and reveals finished downloads in the Finder or file manager. Interrupted jobs can be restarted manually after reopening the app.
 - Explicit image and UTF-8 text previews, without executing remote content. Folder comparison proposes missing items; it does not delete or automatically resolve conflicting versions.
 - Profiles, bookmarks and pending work are local SQLite data. Appearance preferences live in `view.toml`. Password storage is opt-in using macOS Keychain or Linux Secret Service. Without a working keyring, secrets remain in memory.
 
@@ -56,7 +56,7 @@ The regular Cargo build uses the software renderer. To build with the GPU backen
 cargo run --release --locked -p filekong --no-default-features --features gpu
 ```
 
-For a local `.app` and `.dmg`, run `bash packaging/macos.sh` with ImageMagick and Python 3 installed. The macOS package uses the GPU renderer. On Linux, `bash packaging/linux.sh` builds a Debian package and, if `appimagetool` is installed, an AppImage. Artifacts are written to `dist/`. These builds are not Developer ID signed or notarized.
+For a local `.app` and `.dmg`, run `bash packaging/macos.sh` with [resvg](https://github.com/linebender/resvg) and Python 3 installed. The macOS package uses the GPU renderer. On Linux, `bash packaging/linux.sh` builds a Debian package and, if `appimagetool` is installed, an AppImage. Artifacts are written to `dist/`. These builds are not Developer ID signed or notarized.
 
 ## Development
 
