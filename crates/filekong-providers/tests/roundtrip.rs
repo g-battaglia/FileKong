@@ -15,6 +15,8 @@ async fn roundtrip() -> Result<()> {
         ("PLAIN", Protocol::Ftp),
         ("SFTP", Protocol::Sftp),
         ("DAV", Protocol::Dav),
+        ("DAVS", Protocol::Davs),
+        ("S3", Protocol::S3),
     ] {
         eprintln!("Testing {protocol}");
         let port = std::env::var(format!("FILEKONG_{name}"))
@@ -35,6 +37,10 @@ async fn roundtrip() -> Result<()> {
             );
             p.ca = std::env::var_os("FILEKONG_CA").map(Into::into);
         }
+        if matches!(protocol, Protocol::S3 | Protocol::Davs) {
+            p.ca = std::env::var_os("FILEKONG_CA").map(Into::into);
+            p.bucket = "filekong-test".into();
+        }
         if protocol == Protocol::Sftp {
             let Err(Error::Fingerprint(pin)) = Session::connect(&p, "fixture").await else {
                 return Err(Error::Invalid("Impronta SSH non richiesta"));
@@ -45,7 +51,9 @@ async fn roundtrip() -> Result<()> {
         }
         let mut session = Session::connect(&p, "fixture").await?;
         let directory = RemotePath::default().child(name)?;
-        session.mkdir(&directory).await?;
+        if protocol != Protocol::S3 {
+            session.mkdir(&directory).await?;
+        }
         let dir = tempfile::tempdir()?;
         let (_owner, control) = watch::channel(Control::Running);
         let (progress, _) = watch::channel(Progress::default());
@@ -86,7 +94,7 @@ async fn roundtrip() -> Result<()> {
             session.remove(&remote, false).await?;
         }
         assert!(session.list(&directory).await?.is_empty());
-        if protocol != Protocol::Dav {
+        if !matches!(protocol, Protocol::Dav | Protocol::Davs | Protocol::S3) {
             session.remove(&directory, true).await?;
         }
     }

@@ -17,8 +17,24 @@ pub(crate) fn connect(profile: &Profile, secret: &str) -> Result<AmazonS3> {
     {
         return Err(Error::Invalid("Servono bucket, regione e credenziali S3"));
     }
+    let mut options = object_store::ClientOptions::new();
+    if let Some(ca) = &profile.ca {
+        let pem = std::fs::read(ca)?;
+        for certificate in
+            object_store::Certificate::from_pem_bundle(&pem).map_err(provider_error)?
+        {
+            options = options.with_root_certificate(certificate);
+        }
+    }
+    let host = if profile.host.contains(':') {
+        format!("[{}]", profile.host)
+    } else {
+        profile.host.clone()
+    };
     AmazonS3Builder::new()
-        .with_endpoint(format!("https://{}:{}", profile.host, profile.port))
+        .with_client_options(options)
+        .with_copy_if_not_exists(object_store::aws::S3CopyIfNotExists::Multipart)
+        .with_endpoint(format!("https://{}:{}", host, profile.port))
         .with_bucket_name(&profile.bucket)
         .with_region(&profile.region)
         .with_access_key_id(&profile.user)

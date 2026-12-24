@@ -35,7 +35,14 @@ impl Dav {
         origin
             .set_port(Some(profile.port))
             .map_err(|_| Error::Invalid("Porta non valida"))?;
-        let client = Client::builder()
+        let mut builder = Client::builder();
+        if let Some(ca) = &profile.ca {
+            let pem = std::fs::read(ca)?;
+            builder = builder.tls_certs_merge(
+                reqwest::Certificate::from_pem_bundle(&pem).map_err(provider_error)?,
+            );
+        }
+        let client = builder
             .connect_timeout(Duration::from_secs(15))
             .read_timeout(Duration::from_secs(60))
             .redirect(reqwest::redirect::Policy::none())
@@ -51,7 +58,8 @@ impl Dav {
     /// Encodes names as path segments rather than interpreting them as URLs.
     fn url(&self, path: &RemotePath) -> Url {
         let mut url = self.origin.clone();
-        url.set_path(path.as_str());
+        // set_path preserves existing percent escapes; remote names are already decoded.
+        url.set_path(&path.as_str().replace('%', "%25"));
         url
     }
     /// Creates an authenticated request only for the configured host.

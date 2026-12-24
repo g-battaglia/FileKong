@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["pyftpdlib>=2,<3", "pyopenssl", "asyncssh", "wsgidav>=4,<5", "defusedxml", "cheroot"]
+# dependencies = ["pyftpdlib>=2,<3", "pyopenssl", "asyncssh", "wsgidav>=4,<5", "defusedxml", "cheroot", "moto[server]>=5.1,<6"]
 # ///
 """Run disposable, loopback-only interoperability tests with `uv run tests/servers.py`."""
 import asyncio
@@ -10,6 +10,9 @@ import tempfile
 import threading
 from pathlib import Path
 from cheroot.wsgi import Server
+from cheroot.ssl.builtin import BuiltinSSLAdapter
+from moto.server import create_backend_app
+from werkzeug.test import Client
 
 import asyncssh
 from pyftpdlib.authorizers import DummyAuthorizer
@@ -31,10 +34,17 @@ class Account(asyncssh.SSHServer):
 
 async def run(root):
     cert, key = root / 'cert.pem', root / 'key.pem'
-    subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
-                    '-days', '1', '-subj', '/CN=localhost', '-addext', 'subjectAltName=IP:127.0.0.1',
-                    '-addext', 'basicConstraints=critical,CA:FALSE',
-                    '-keyout', str(key), '-out', str(cert)], check=True, stderr=subprocess.DEVNULL)
+    ca = root / 'ca.pem'
+    def openssl(*args):
+        subprocess.run(['openssl', *args], cwd=root, check=True, stderr=subprocess.DEVNULL)
+    openssl('req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2',
+            '-subj', '/CN=FileKong local test CA', '-addext', 'basicConstraints=critical,CA:TRUE',
+            '-keyout', 'ca.key', '-out', 'ca.pem')
+    openssl('req', '-new', '-newkey', 'rsa:2048', '-nodes', '-subj', '/CN=localhost',
+            '-keyout', 'key.pem', '-out', 'leaf.csr')
+    (root / 'ext').write_text('subjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n')
+    openssl('x509', '-req', '-in', 'leaf.csr', '-CA', 'ca.pem', '-CAkey', 'ca.key',
+            '-CAcreateserial', '-days', '1', '-out', 'cert.pem', '-extfile', 'ext')
     files = root / 'files'
     files.mkdir()
     auth = DummyAuthorizer()
@@ -57,7 +67,7 @@ async def run(root):
             super().handle_ssl_established()
             self.respond('220 Implicit FTPS ready')
 
-    env = dict(os.environ, FILEKONG_CA=str(cert))
+    env = dict(os.environ, FILEKONG_CA=str(ca))
     for handler in (Plain, Explicit, Implicit):
         server = FTPServer(('127.0.0.1', 0), handler, ioloop=IOLoop())
         env['FILEKONG_' + handler.__name__.upper()] = str(server.socket.getsockname()[1])
@@ -67,6 +77,17 @@ async def run(root):
     web.prepare()
     threading.Thread(target=web.serve, daemon=True).start()
     env['FILEKONG_DAV'] = str(web.bind_addr[1])
+    # Never install the fixture certificate in the machine trust store.
+    s3 = create_backend_app('s3')
+    assert Client(s3).put('/filekong-test', headers={'Host': '127.0.0.1'}).status_code == 200
+    secure = []
+    for name, service in [('DAVS', dav), ('S3', s3)]:
+        server = Server(('127.0.0.1', 0), service)
+        server.ssl_adapter = BuiltinSSLAdapter(str(cert), str(key))
+        server.prepare()
+        threading.Thread(target=server.serve, daemon=True).start()
+        env['FILEKONG_' + name] = str(server.bind_addr[1])
+        secure.append(server)
     async with await asyncssh.create_server(Account, '127.0.0.1', 0,
             server_host_keys=[asyncssh.generate_private_key('ssh-ed25519')],
             sftp_factory=lambda channel: asyncssh.SFTPServer(channel, chroot=str(files))) as ssh:
@@ -74,7 +95,8 @@ async def run(root):
         child = await asyncio.create_subprocess_exec('cargo','test','--quiet','-p','filekong-providers',
                 '--test','roundtrip','--','--ignored','--nocapture',env=env)
         status = await child.wait()
-        web.stop()
+        for endpoint in [web, *secure]:
+            endpoint.stop()
         raise SystemExit(status)
 
 
