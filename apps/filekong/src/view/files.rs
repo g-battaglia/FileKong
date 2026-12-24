@@ -1,6 +1,8 @@
 //! The one-pane and split browsers share the same virtualized rows.
 use super::*;
 use iced::widget::{column, text::Wrapping};
+use outline::icon_button;
+use update::folders::Folder;
 
 /// Compact file size, distinguishing unknown length from an empty file.
 fn bytes(n: u64) -> String {
@@ -41,20 +43,77 @@ pub(super) fn browser(app: &App) -> Ui<'_> {
     let p = &tab.access.profile;
     let split = app.settings.panel == Panel::Split;
     let sidebar_open = app.settings.sidebar && (!split || app.size.width >= 920.);
-    let native_inset = if cfg!(target_os = "macos") { 72 } else { 0 };
-    let mut toolbar = row![
-        space().width(native_inset),
-        tool("☰", Message::Set(OptionKey::Sidebar)),
-        drag_area(container(title(&p.host, 15).width(Fill).wrapping(Wrapping::None)).clip(true))
-    ]
-    .align_y(Center)
-    .spacing(5);
-    if app.size.width >= 850. || p.protocol.insecure() {
-        toolbar = toolbar.push(text(p.protocol.to_string()).size(13).style(muted));
+    let mut toolbar = row![].align_y(Center).spacing(3);
+    if !sidebar_open {
+        if cfg!(target_os = "macos") {
+            toolbar = toolbar.push(space().width(72));
+        }
+        toolbar = toolbar.push(outline::toggle());
     }
+    let current = RemotePath::try_from(tab.pane.path.clone()).unwrap_or_default();
+    let name = if current.name().is_empty() || !sidebar_open {
+        p.host.as_str()
+    } else {
+        current.name()
+    };
+    let folder = svg(svg::Handle::from_memory(
+        &include_bytes!("../../assets/folder.svg")[..],
+    ))
+    .width(21)
+    .height(19);
+    toolbar = toolbar.push(drag_area(
+        row![
+            folder,
+            container(title(name, 15).wrapping(Wrapping::None))
+                .clip(true)
+                .width(Fill)
+        ]
+        .align_y(Center)
+        .spacing(8),
+    ));
+    if !sidebar_open {
+        if app.size.width >= 850. || p.protocol.insecure() {
+            toolbar = toolbar.push(text(p.protocol.to_string()).size(12).style(muted));
+        }
+        toolbar = toolbar.push(icon_button(
+            "M12 5v14M5 12h14",
+            "Nuova connessione",
+            Message::Form(None),
+        ));
+    }
+    let creation_target = if split && app.focus == Side::Local {
+        Folder::from_pane(Side::Local, &app.local)
+    } else {
+        Some(Folder::Remote(current.clone()))
+    };
+    if let Some(target) = creation_target.filter(|folder| folder.supports_creation(p)) {
+        toolbar = toolbar.push(icon_button(
+            "M2 6q0-2 2-2h5l3 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2ZM12 10v7M8.5 13.5h7",
+            "Nuova cartella",
+            Message::NewFolder(target),
+        ));
+    }
+    let pinned = app
+        .library
+        .bookmarks
+        .iter()
+        .any(|b| b.server == p.id() && b.path == current);
     toolbar = toolbar
-        .push(tool("+", Message::Form(None)))
-        .push(tool(
+        .push(icon_button(
+            if pinned {
+                "M5 3h14v18l-7-5-7 5ZM9 9l2 2 4-4"
+            } else {
+                "M5 3h14v18l-7-5-7 5Z"
+            },
+            if pinned {
+                "Rimuovi dai preferiti"
+            } else {
+                "Aggiungi ai preferiti"
+            },
+            Message::Bookmark(current),
+        ))
+        .push(icon_button(
+            "M3 4h18v16H3ZM12 4v16M6 8h3M15 8h3M6 12h3M15 12h3",
             if split { "Solo server" } else { "Affianca" },
             Message::Set(OptionKey::Panel(if split {
                 Panel::Single
@@ -62,7 +121,16 @@ pub(super) fn browser(app: &App) -> Ui<'_> {
                 Panel::Split
             })),
         ))
-        .push(tool("Vista", Message::Preferences));
+        .push(icon_button(
+            "M3 6h5m4 0h9M3 12h11m4 0h3M3 18h4m4 0h10M8 4v4h4V4ZM14 10v4h4v-4ZM7 16v4h4v-4Z",
+            "Vista",
+            Message::Preferences,
+        ))
+        .push(icon_button(
+            "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M7 12h.4M12 12h.4M17 12h.4",
+            "Azioni",
+            Message::Tools,
+        ));
     if !tab.pane.selected.is_empty() {
         toolbar = toolbar.push(tool("Scarica", Message::Copy(Direction::Download)));
     }
@@ -85,9 +153,6 @@ pub(super) fn browser(app: &App) -> Ui<'_> {
         );
     }
     let mut body = row![];
-    if sidebar_open {
-        body = body.push(connections::sidebar(app, false));
-    }
     let available = app.size.width - if sidebar_open { SIDEBAR as f32 } else { 0. };
     let ratio = if split {
         app.settings.split.clamp(32, 68)
@@ -102,7 +167,7 @@ pub(super) fn browser(app: &App) -> Ui<'_> {
             )
             .push(rule::vertical(1));
     }
-    let info = app.settings.panel == Panel::Info && available >= 740.;
+    let info = app.settings.panel == Panel::Info && available >= 510.;
     body = body.push(
         container(table(
             app,
@@ -114,42 +179,22 @@ pub(super) fn browser(app: &App) -> Ui<'_> {
     if info {
         body = body.push(rule::vertical(1)).push(inspector(&tab.pane));
     }
-    let pinned = app
-        .library
-        .bookmarks
-        .iter()
-        .any(|b| b.server == p.id() && b.path.as_str() == tab.pane.path);
-    let mut bottom = row![
-        tool("Azioni…", Message::Tools),
-        tool("Nuova cartella", Message::Action(Action::Folder)),
-        tool(
-            if pinned {
-                "Rimuovi preferito"
-            } else {
-                "Aggiungi preferito"
-            },
-            Message::Bookmark
-        )
-    ]
-    .spacing(4)
-    .align_y(Center);
-    if tab.pane.one().is_some() {
-        bottom = bottom.push(tool("Rinomina", Message::Action(Action::Rename)));
+    frame = frame.push(body.height(Fill)).width(Fill);
+    if sidebar_open {
+        row![outline::sidebar(app, tab), frame].height(Fill).into()
+    } else {
+        frame
+            .push(rule::horizontal(1))
+            .push(
+                container(row![
+                    tool("Azioni…", Message::Tools),
+                    space().width(Fill),
+                    tool("Disconnetti", Message::Disconnect)
+                ])
+                .padding([2, 10]),
+            )
+            .into()
     }
-    if !tab.pane.selected.is_empty() {
-        bottom = bottom.push(tool(
-            "Elimina…",
-            Message::Action(Action::Delete(Side::Remote)),
-        ));
-    }
-    bottom = bottom
-        .push(space().width(Fill))
-        .push(tool("Disconnetti", Message::Disconnect));
-    frame
-        .push(body.height(Fill))
-        .push(rule::horizontal(1))
-        .push(container(bottom).padding([4, 12]))
-        .into()
 }
 /// A single fixed-height column header; arrows express sort direction without color.
 fn heading(p: &Pane, side: Side, sort: Sort, label: &str) -> Ui<'static> {
@@ -165,6 +210,51 @@ fn heading(p: &Pane, side: Side, sort: Sort, label: &str) -> Ui<'static> {
         .padding([6, 0])
         .on_press(Message::Sort(side, sort))
         .into()
+}
+/// Keep the trailing folders accessible even when the path is deeper than the pane.
+fn crumbs(pane: &Pane, side: Side, width: f32) -> Ui<'_> {
+    let mut parts = Vec::new();
+    let max = if width > 650. {
+        3
+    } else if width > 420. {
+        2
+    } else {
+        1
+    };
+    let mut path = Path::new(&pane.path);
+    for _ in 0..max {
+        let label = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or(if side == Side::Remote { "/" } else { "Locale" });
+        let message = if parts.is_empty() && side == Side::Remote {
+            Message::Action(Action::Path)
+        } else {
+            Message::Navigate(side, Navigation::Open, path.display().to_string())
+        };
+        parts.push((label, message));
+        let Some(parent) = path.parent() else {
+            break;
+        };
+        path = parent;
+    }
+    let mut row = row![].align_y(Center);
+    for (i, (name, action)) in parts.into_iter().rev().enumerate() {
+        if i > 0 {
+            row = row.push(text("›").style(muted).size(14));
+        }
+        row = row.push(
+            container(
+                button(text(name).size(13).wrapping(Wrapping::None))
+                    .padding([5, 6])
+                    .clip(true)
+                    .style(quiet)
+                    .on_press(action),
+            )
+            .max_width((width / 5.).max(85.)),
+        );
+    }
+    container(row).width(Fill).clip(true).into()
 }
 /// Creates only the visible row widgets, using spacers to maintain the scroll range.
 fn table(app: &App, side: Side, width: f32) -> Ui<'_> {
@@ -187,26 +277,16 @@ fn table(app: &App, side: Side, width: f32) -> Ui<'_> {
         )
     ]
     .align_y(Center);
-    let caption = if local {
-        format!("Locale  {}", p.path)
-    } else {
-        p.path.clone()
-    };
-    let label = button(text(caption).size(14).wrapping(Wrapping::None))
-        .clip(true)
-        .padding(6)
-        .width(Fill)
-        .style(quiet)
-        .on_press(if local {
-            Message::Navigate(side, Navigation::Reload, String::new())
-        } else {
-            Message::Action(Action::Path)
-        });
-    path = path.push(label).push(tool(
+    path = path.push(crumbs(p, side, width)).push(tool(
         "↻",
         Message::Navigate(side, Navigation::Reload, String::new()),
     ));
-    let filter = text_input("Cerca qui", &p.query)
+    let placeholder = match (app.settings.panel, side) {
+        (Panel::Split, Side::Local) => "Cerca sul computer",
+        (Panel::Split, Side::Remote) => "Cerca sul server",
+        _ => "Cerca qui",
+    };
+    let filter = text_input(placeholder, &p.query)
         .style(input_style)
         .id(if local { "local-search" } else { "search" })
         .size(14)
@@ -332,23 +412,34 @@ fn table(app: &App, side: Side, width: f32) -> Ui<'_> {
         .id(update::list_id(side))
         .height(Fill)
         .on_scroll(move |v| Message::Scroll(side, v.absolute_offset().y));
-    let status = if p.busy {
-        "Aggiornamento…".into()
-    } else {
-        format!(
-            "{} elementi     {} selezionati",
-            p.rows.len(),
-            p.selected.len()
-        )
+    let status = match (p.busy, p.rows.len(), p.selected.len()) {
+        (true, _, _) => "Aggiornamento…".into(),
+        (_, 1, 0) => "1 elemento".into(),
+        (_, n, 0) => format!("{n} elementi"),
+        (_, n, 1) => format!("1 di {n} selezionato"),
+        (_, n, k) => format!("{k} di {n} selezionati"),
     };
-    column![
-        container(top).padding([9, 10]),
-        container(headings).padding([2, 18]).style(rail),
+    let content = column![
+        container(top).padding([7, 10]),
+        container(headings).padding([1, 18]).style(rail),
         container(list).padding([3, 7]).height(Fill),
-        container(text(status).size(12).style(muted)).padding([6, 16])
+        rule::horizontal(1),
+        container(text(status).size(12).style(muted))
+            .center_x(Fill)
+            .padding([6, 12])
     ]
-    .height(Fill)
-    .into()
+    .height(Fill);
+    // Row mouse areas capture their own presses first. The outer hit target also
+    // covers an entirely empty directory and the gutter below the last row.
+    let Some(folder) = Folder::from_pane(side, p) else {
+        return content.into();
+    };
+    let menu = Message::DirectoryMenu(folder);
+    let mut background = mouse_area(content).on_right_press(menu.clone());
+    if cfg!(target_os = "macos") && app.modifiers.control() {
+        background = background.on_press(menu);
+    }
+    background.into()
 }
 /// Keeps file metadata in the window instead of opening another one.
 fn inspector(pane: &Pane) -> Ui<'_> {

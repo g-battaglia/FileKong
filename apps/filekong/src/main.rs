@@ -2,6 +2,7 @@
 mod browser;
 mod queue;
 mod storage;
+mod tree;
 mod update;
 mod view;
 
@@ -42,6 +43,8 @@ struct Tab {
     access: Access,
     /// Remote history and file selection.
     pane: Pane,
+    /// Expanded branches belong exclusively to this session.
+    tree: tree::Tree,
 }
 
 /// Editable form, independent from any authenticated session.
@@ -173,6 +176,15 @@ enum Failure {
     /// Displayable action failure.
     Other(String),
 }
+/// Exactly one target, even if a different row was selected before a background click.
+#[derive(Clone)]
+enum Menu {
+    /// Commands on selected file rows.
+    Selection(Side),
+    /// Commands on the background directory or a named sidebar branch.
+    Directory(update::folders::Folder),
+}
+
 /// Effects produce messages with stable request IDs; no debug-printable secrets.
 #[derive(Clone)]
 enum Message {
@@ -228,8 +240,22 @@ enum Message {
     Preferences,
     /// Change and persist one view setting.
     Set(OptionKey),
-    /// Toggle a bookmark for this folder.
-    Bookmark,
+    /// Toggle a bookmark for the explicitly targeted folder.
+    Bookmark(RemotePath),
+    /// Expand or collapse one sidebar branch without navigating.
+    Branch(RemotePath),
+    /// A directory read for the tree only, scoped to a session and request.
+    Children(u64, u64, RemotePath, Result<Arc<Vec<Entry>>, String>),
+    /// Keep the virtualized outline aligned with the sidebar viewport.
+    TreeScroll(f32),
+    /// Open context commands for an explicit directory.
+    DirectoryMenu(update::folders::Folder),
+    /// Copy the path of a directory without changing the selection.
+    CopyPath(String),
+    /// Start editing a new folder name within the specified parent.
+    NewFolder(update::folders::Folder),
+    /// Refresh only the parent in which a folder was created.
+    Created(u64, update::folders::Folder, Result<(), String>),
     /// Navigate to a saved folder.
     Favorite(usize),
     /// Start a new listing.
@@ -333,7 +359,11 @@ struct App {
     /// Last cursor location in logical window coordinates.
     pointer: iced::Point,
     /// Anchor fixed at the secondary click, never following subsequent movement.
-    menu: Option<(Side, iced::Point)>,
+    menu: Option<(Menu, iced::Point)>,
+    /// Vertical scroll offset of the visible sidebar in logical pixels.
+    tree_offset: f32,
+    /// Session and parent captured when opening the new folder sheet.
+    folder: Option<(u64, update::folders::Folder)>,
     /// Immutable targets shown in the confirmation dialog.
     removal: Option<update::removal::Removal>,
     /// Outstanding and recently completed transfers.
@@ -388,6 +418,8 @@ impl App {
                 modifiers: keyboard::Modifiers::default(),
                 pointer: iced::Point::ORIGIN,
                 menu: None,
+                tree_offset: 0.,
+                folder: None,
                 removal: None,
                 jobs: vec![],
                 notice: None,

@@ -35,10 +35,14 @@ impl App {
             OptionKey::Limit(limit) => s.bandwidth = limit,
             OptionKey::Parallel(count) => s.parallel = count,
         }
+        if self.settings.panel != Panel::Split {
+            self.focus = Side::Remote;
+        }
         let mut tasks = vec![self.save(false), self.init_local()];
         if matches!(key, OptionKey::Reset | OptionKey::Hidden) {
             for tab in &mut self.tabs {
                 tab.pane.selected.clear();
+                tab.tree.project(self.settings.hidden);
             }
             self.local.selected.clear();
             let active = self.active;
@@ -91,6 +95,23 @@ impl App {
                 Err(e) => Message::Saved(Err(e.to_string())),
             },
         )
+    }
+    /// Refresh a named folder after a mutation without interrupting unrelated navigation.
+    pub(super) fn refresh_folder(&mut self, side: Side, id: u64, folder: &str) -> Task<Message> {
+        let active = self.active;
+        if side == Side::Remote {
+            let Some(index) = self.tabs.iter().position(|tab| tab.id == id) else {
+                return Task::none();
+            };
+            self.active = index;
+        }
+        let task = if self.pane(side).is_some_and(|p| p.path == folder && !p.busy) {
+            self.reload(side)
+        } else {
+            Task::none()
+        };
+        self.active = active;
+        task
     }
     /// Refreshes the visible directory after a mutation.
     pub(super) fn reload(&mut self, side: Side) -> Task<Message> {
@@ -160,11 +181,23 @@ impl App {
             Err(e) => self.warn(e),
             Ok(files) => {
                 pane.commit(path, how, files);
+                if side == Side::Remote {
+                    let tab = &mut self.tabs[self.active];
+                    if let Ok(folder) = RemotePath::try_from(tab.pane.path.clone()) {
+                        tab.tree
+                            .reveal(&folder, &tab.pane.entries, self.settings.hidden);
+                    }
+                }
                 let project = self.project(side);
                 if how == Navigation::Reload || old != self.active {
                     project
                 } else {
-                    Task::batch([project, reset_scroll(side)])
+                    let reveal = if side == Side::Remote {
+                        self.reveal_current()
+                    } else {
+                        Task::none()
+                    };
+                    Task::batch([project, reset_scroll(side), reveal])
                 }
             }
         };
@@ -199,12 +232,9 @@ impl App {
         };
         self.navigate(side, Navigation::Open, path)
     }
-    /// Adds or removes the current folder from the sidebar.
-    pub(super) fn bookmark(&mut self) -> Task<Message> {
+    /// Adds or removes a folder without navigating away from the current listing.
+    pub(super) fn bookmark(&mut self, path: RemotePath) -> Task<Message> {
         let Some(tab) = self.tabs.get(self.active) else {
-            return Task::none();
-        };
-        let Ok(path) = RemotePath::try_from(tab.pane.path.clone()) else {
             return Task::none();
         };
         let value = storage::Bookmark {
@@ -253,6 +283,9 @@ impl App {
         let Page::Action(action) = self.page else {
             return Task::none();
         };
+        if action == Action::Folder {
+            return self.confirm_folder();
+        }
         if let Action::Delete(side) = action {
             return self.confirm_removal(side);
         }
@@ -280,9 +313,6 @@ impl App {
         Task::perform(
             async move {
                 let mut session = Session::connect(&access.profile, &access.secret).await?;
-                if action == Action::Folder {
-                    return session.mkdir(&parent.child(&value)?).await;
-                }
                 let entry = entry.ok_or(Error::Invalid("Seleziona un elemento"))?;
                 let path = parent.child(&entry.name)?;
                 session.rename(&path, &parent.child(&value)?).await
@@ -335,6 +365,14 @@ impl App {
                 match key.as_ref() {
                     Key::Character("f") if modifiers.command() => {
                         return operation::focus("search");
+                    }
+                    Key::Character("n" | "N") if modifiers.command() && modifiers.shift() => {
+                        if let Some(folder) = self
+                            .pane(side)
+                            .and_then(|pane| folders::Folder::from_pane(side, pane))
+                        {
+                            return self.new_folder(folder);
+                        }
                     }
                     Key::Character("n") if modifiers.command() => return self.form(None),
                     Key::Character("r") if modifiers.command() => return self.reload(side),

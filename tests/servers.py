@@ -96,17 +96,20 @@ async def run(root):
                 '--test','roundtrip','--','--ignored','--nocapture',env=env)
         status = await child.wait()
         if status == 0:
-            # Only this disposable chroot is touched by the desktop deletion test.
+            # Exercise the real desktop folder and deletion commands in this chroot.
+            (files / 'outline').mkdir()
             review = files / 'review'
             review.mkdir()
             for name in ('a.txt', 'b.txt', 'keep.txt'):
                 (review / name).write_text(name)
             child = await asyncio.create_subprocess_exec(
-                'cargo', 'test', '--locked', '-p', 'filekong', 'sftp_reviewed_batch',
+                'cargo', 'test', '--locked', '-p', 'filekong', 'sftp_',
                 '--', '--ignored', env=env)
             status = await child.wait()
             if status == 0:
                 assert list(review.iterdir()) == [review / 'keep.txt']
+                assert (files / 'outline' / 'Ferie 2026').is_dir()
+                assert not (files / 'Ferie 2026').exists()
         for endpoint in [web, *secure]:
             endpoint.stop()
         raise SystemExit(status)

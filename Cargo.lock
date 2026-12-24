@@ -1459,6 +1459,7 @@ dependencies = [
  "filekong-core",
  "filekong-providers",
  "iced",
+ "iced_runtime",
  "image",
  "keyring",
  "objc2-foundation 0.3.2",

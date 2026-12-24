@@ -16,6 +16,7 @@ use std::path::Path;
 mod connections;
 mod context;
 mod files;
+mod outline;
 mod tools;
 
 /// The same width is used when the sidebar is embedded in the browser.
@@ -183,7 +184,7 @@ pub(super) fn window(app: &App) -> Ui<'_> {
         Page::Connect => connections::page(app),
         Page::Files => files::browser(app),
         Page::View => preferences(app),
-        Page::Action(action) => dialog(app, action),
+        Page::Action(_) => files::browser(app).map(|_| Message::Tick),
         Page::Tools => tools::page(app),
         Page::Closing => {
             let description = "Puoi attendere o salvare la coda. I trasferimenti interrotti dovranno essere riavviati manualmente.";
@@ -202,11 +203,15 @@ pub(super) fn window(app: &App) -> Ui<'_> {
         }
     };
     let mut frame = column![];
-    if cfg!(target_os = "macos") && !matches!(app.page, Page::Connect | Page::Files) {
+    if cfg!(target_os = "macos")
+        && !matches!(app.page, Page::Connect | Page::Files | Page::Action(_))
+    {
         frame = frame.push(drag_area(space()));
     }
     frame = frame.push(container(body).width(Fill).height(Fill));
-    if let Some(notice) = &app.notice {
+    if let Some(notice) = &app.notice
+        && !matches!(app.page, Page::Action(_))
+    {
         frame = frame.push(
             container(
                 row![
@@ -219,8 +224,13 @@ pub(super) fn window(app: &App) -> Ui<'_> {
             .style(rail),
         );
     }
-    if app.page == Page::Files && !app.jobs.is_empty() {
+    if matches!(app.page, Page::Files | Page::Action(_)) && !app.jobs.is_empty() {
         frame = frame.push(files::queue(app));
+    }
+    // Keep the browser at the same widget-tree position while a sheet is open.
+    // This preserves scroll offsets in both panes and the directory outline.
+    if let Page::Action(action) = app.page {
+        return iced::widget::stack![frame, dialog(app, action)].into();
     }
     context::overlay(app, frame.into())
 }
@@ -288,7 +298,7 @@ fn preferences(app: &App) -> Ui<'_> {
         );
     }
     for (label, value, key) in [
-        ("Server e preferiti", s.sidebar, OptionKey::Sidebar),
+        ("Albero delle cartelle", s.sidebar, OptionKey::Sidebar),
         ("Righe compatte", s.compact, OptionKey::Compact),
         ("Mostra file nascosti", s.hidden, OptionKey::Hidden),
         ("Colonna dimensione", s.sizes, OptionKey::Sizes),
@@ -349,7 +359,20 @@ fn dialog(app: &App, action: Action) -> Ui<'_> {
         Action::Delete(Side::Local) => ("Sposta nel Cestino?", "Sposta nel Cestino"),
         Action::Path => ("Vai alla cartella", "Apri"),
     };
-    let mut content = column![title(caption, 20)].spacing(16).width(420);
+    let mut content = column![title(caption, 18)].spacing(14).width(390);
+    if action == Action::Folder
+        && let Some((_, folder)) = &app.folder
+    {
+        let source = match folder.side() {
+            Side::Local => "Sul computer",
+            Side::Remote => &app.tabs[app.active].access.profile.host,
+        };
+        content = content.push(
+            text(format!("{source}  ›  {}", folder.path()))
+                .size(13)
+                .style(muted),
+        );
+    }
     if let Action::Delete(side) = action {
         let Some(targets) = &app.removal else {
             return back();
@@ -391,14 +414,26 @@ fn dialog(app: &App, action: Action) -> Ui<'_> {
             .push(text(warning).size(14));
     } else {
         content = content.push(
-            text_input("", &app.value)
-                .id("action")
-                .on_input(|s| Message::Edit(Field::Value, s))
-                .on_submit(Message::Confirm)
-                .padding(8)
-                .size(14)
-                .style(input_style),
+            text_input(
+                if action == Action::Folder {
+                    "Nome cartella"
+                } else {
+                    ""
+                },
+                &app.value,
+            )
+            .id("action")
+            .on_input(|s| Message::Edit(Field::Value, s))
+            .on_submit(Message::Confirm)
+            .padding(8)
+            .size(14)
+            .style(input_style),
         );
+    }
+    if let Some(notice) = &app.notice {
+        content = content.push(text(notice).size(13).style(|theme: &Theme| text::Style {
+            color: Some(theme.palette().danger),
+        }));
     }
     let confirm: Ui = if matches!(action, Action::Delete(_)) {
         button(ok)
@@ -412,7 +447,7 @@ fn dialog(app: &App, action: Action) -> Ui<'_> {
     } else {
         primary(ok, Message::Confirm)
     };
-    container(
+    let card = container(
         content.push(
             row![
                 space().width(Fill),
@@ -423,6 +458,20 @@ fn dialog(app: &App, action: Action) -> Ui<'_> {
             .align_y(Center),
         ),
     )
-    .center(Fill)
-    .into()
+    .padding(22)
+    .style(|theme: &Theme| container::Style {
+        background: Some(tone(theme, color!(0xfafafb), color!(0x323235)).into()),
+        border: border::rounded(17).width(1).color(line(theme)),
+        shadow: iced::Shadow {
+            color: Color::BLACK.scale_alpha(0.24),
+            offset: iced::Vector::new(0., 7.),
+            blur_radius: 22.,
+        },
+        ..Default::default()
+    });
+    // The sheet captures every pointer press, including clicks on the dimmed browser.
+    let sheet = container(card)
+        .center(Fill)
+        .style(|_| container::background(Color::BLACK.scale_alpha(0.27)));
+    iced::widget::opaque(sheet)
 }

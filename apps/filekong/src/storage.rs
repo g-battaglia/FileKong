@@ -159,7 +159,8 @@ pub(crate) struct Settings {
     pub theme: Appearance,
     /// Optional side panel.
     pub panel: Panel,
-    /// Show saved servers.
+    /// The directory outline replaces the old, independently hidden connections list.
+    #[serde(rename = "folder_tree")]
     pub sidebar: bool,
     /// Show dot files.
     pub hidden: bool,
@@ -185,7 +186,7 @@ impl Default for Settings {
             version: 1,
             theme: Appearance::System,
             panel: Panel::Single,
-            sidebar: false,
+            sidebar: true,
             hidden: false,
             compact: false,
             dates: true,

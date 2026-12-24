@@ -4,7 +4,7 @@ use crate::storage::Group;
 use iced::widget::{column, text::Wrapping};
 
 /// Small original outline symbols, independent of platform font coverage.
-fn symbol<'a>(path: &str, selected: bool) -> Ui<'a> {
+pub(super) fn symbol<'a>(path: &str, selected: bool) -> Ui<'a> {
     let source = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="{path}" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
     );
@@ -46,12 +46,8 @@ fn section<'a>(label: &str) -> Ui<'a> {
         .into()
 }
 /// Shows each profile once, grouped by pinned, last use and older saved connections.
-pub(super) fn sidebar(app: &App, home: bool) -> Ui<'_> {
-    let selected = if home {
-        app.form.selected.clone()
-    } else {
-        app.tabs.get(app.active).map(|t| t.access.profile.id())
-    };
+fn sidebar(app: &App) -> Ui<'_> {
+    let selected = &app.form.selected;
     let new = selected.is_none();
     let plus = symbol(
         "M12 7v10M7 12h10M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0",
@@ -140,13 +136,7 @@ pub(super) fn sidebar(app: &App, home: bool) -> Ui<'_> {
             Message::Favorite(i),
         ));
     }
-    let mut body = column![];
-    if home {
-        body = body.push(drag_area(space()));
-    } else {
-        body = body.push(space().height(10));
-    }
-    body = body.push(scrollable(rows).height(Fill));
+    let mut body = column![drag_area(space()), scrollable(rows).height(Fill)];
     if recent {
         body = body.push(tool("Cancella recenti", Message::ClearHistory));
     }
@@ -424,5 +414,5 @@ pub(super) fn page(app: &App) -> Ui<'_> {
         body
     ]
     .width(Fill);
-    row![sidebar(app, true), right].height(Fill).into()
+    row![sidebar(app), right].height(Fill).into()
 }

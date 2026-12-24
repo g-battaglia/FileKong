@@ -1,13 +1,14 @@
-//! Pointer-anchored file actions, without replacing the underlying browser tree.
+//! Pointer-anchored commands for the selection or the explicitly clicked folder.
 use super::*;
-use iced::widget::{column, opaque, pin, stack};
+use iced::widget::{opaque, pin, stack};
+use update::folders::Folder;
 
 /// Menu width in logical window coordinates.
 const WIDTH: f32 = 222.;
 
-/// Keep the complete menu inside the content area, including the last visible row.
+/// Flip the menu before it runs into the right or bottom window edge.
 fn position(point: iced::Point, window: iced::Size, rows: usize) -> iced::Point {
-    let height = rows as f32 * 30. + 20.;
+    let height = rows as f32 * 30. + 22.;
     let x = if point.x + WIDTH + 8. > window.width {
         point.x - WIDTH
     } else {
@@ -21,7 +22,7 @@ fn position(point: iced::Point, window: iced::Size, rows: usize) -> iced::Point 
     iced::Point::new(x.max(8.), y.max(34.))
 }
 
-/// Native-style menu highlight with a separate destructive action below the divider.
+/// Keep the highlight and destructive color independent of the desktop accent.
 fn command<'a>(label: impl Into<String>, action: Message) -> Ui<'a> {
     let destructive = matches!(action, Message::Action(Action::Delete(_)));
     button(text(label.into()).size(13))
@@ -42,44 +43,115 @@ fn command<'a>(label: impl Into<String>, action: Message) -> Ui<'a> {
         .into()
 }
 
-/// The transparent dismissal layer prevents a click outside from opening another file.
-pub(super) fn overlay<'a>(app: &App, base: Ui<'a>) -> Ui<'a> {
-    let layers = stack![base];
-    let Some((side, point)) = app.menu.filter(|_| app.page == Page::Files) else {
-        return layers.into();
-    };
+/// Hairline separating groups of related commands.
+fn divider<'a>() -> Ui<'a> {
+    container(rule::horizontal(1)).padding([4, 8]).into()
+}
+
+/// Toggle a bookmark without first opening the folder.
+fn bookmark<'a>(app: &App, path: &RemotePath) -> Ui<'a> {
+    let server = app.tabs[app.active].access.profile.id();
+    let pinned = app
+        .library
+        .bookmarks
+        .iter()
+        .any(|b| b.server == server && b.path == *path);
+    command(
+        if pinned {
+            "Rimuovi dai preferiti"
+        } else {
+            "Aggiungi ai preferiti"
+        },
+        Message::Bookmark(path.clone()),
+    )
+}
+
+/// A blank-area click must never expose a destructive command for an old selection.
+fn directory<'a>(app: &App, folder: &Folder) -> Vec<Ui<'a>> {
+    let side = folder.side();
+    let current = app
+        .pane(side)
+        .is_some_and(|pane| pane.path == folder.path());
+    let mut items = Vec::new();
+    if !current {
+        items.push(command(
+            "Apri cartella",
+            Message::Navigate(side, Navigation::Open, folder.path().into()),
+        ));
+    }
+    if folder.supports_creation(&app.tabs[app.active].access.profile) {
+        items.push(command(
+            "Nuova cartella…",
+            Message::NewFolder(folder.clone()),
+        ));
+    }
+    if current && side == Side::Remote {
+        items.push(command("Carica file…", Message::Copy(Direction::Upload)));
+    }
+    if current {
+        items.push(command(
+            "Aggiorna",
+            Message::Navigate(side, Navigation::Reload, String::new()),
+        ));
+    }
+    items.push(divider());
+    items.push(command(
+        "Copia percorso",
+        Message::CopyPath(folder.path().into()),
+    ));
+    if let Folder::Remote(path) = folder {
+        items.push(bookmark(app, path));
+    }
+    items.push(command(
+        if app.settings.hidden {
+            "Nascondi file nascosti"
+        } else {
+            "Mostra file nascosti"
+        },
+        Message::Set(OptionKey::Hidden),
+    ));
+    items
+}
+
+/// A folder row can receive a new child without replacing the current listing.
+fn selection<'a>(app: &App, side: Side) -> Vec<Ui<'a>> {
     let Some(pane) = app.pane(side).filter(|p| !p.selected.is_empty()) else {
-        return layers.into();
+        return vec![];
     };
     let local = side == Side::Local;
     let count = pane.selected.len();
-    let mut actions = Vec::new();
+    let mut items = Vec::new();
     if let Some(entry) = pane.one()
         && !entry.link
     {
-        if entry.directory
-            && let Some(index) = pane.selected.first()
-        {
-            actions.push(command("Apri cartella", Message::Open(side, *index)));
-        } else if !local {
-            actions.push(command(
+        if let Some(folder) = Folder::from_pane(side, pane).and_then(|p| p.child(entry)) {
+            if let Some(index) = pane.selected.first() {
+                items.push(command("Apri cartella", Message::Open(side, *index)));
+            }
+            if folder.supports_creation(&app.tabs[app.active].access.profile) {
+                items.push(command(
+                    "Nuova sottocartella…",
+                    Message::NewFolder(folder.clone()),
+                ));
+            }
+            if let Folder::Remote(path) = folder {
+                items.push(bookmark(app, &path));
+            }
+        } else if !local && !entry.directory {
+            items.push(command(
                 "Anteprima",
                 Message::Inspect(update::tools::Inspect::Preview),
             ));
         }
     }
-    let direction = if local {
-        Direction::Upload
-    } else {
-        Direction::Download
-    };
     if !pane.selected.iter().any(|i| pane.entries[*i].link) {
-        actions.push(command(
-            if local { "Carica" } else { "Scarica" },
-            Message::Copy(direction),
-        ));
+        items.push(if local {
+            command("Carica", Message::Copy(Direction::Upload))
+        } else {
+            command("Scarica", Message::Copy(Direction::Download))
+        });
     }
-    actions.push(command(
+    items.push(command(
         if count == 1 {
             "Copia percorso"
         } else {
@@ -88,20 +160,37 @@ pub(super) fn overlay<'a>(app: &App, base: Ui<'a>) -> Ui<'a> {
         Message::Clipboard(side),
     ));
     if !local && count == 1 {
-        actions.push(command("Rinomina…", Message::Action(Action::Rename)));
+        items.push(command("Rinomina…", Message::Action(Action::Rename)));
     }
-    let anchor = position(point, app.size, actions.len() + 1);
-    let delete = match (local, count) {
-        (true, _) => "Sposta nel Cestino…".to_string(),
-        (false, 1) => "Elimina…".to_string(),
+    let label = match (local, count) {
+        (true, _) => "Sposta nel Cestino…".into(),
+        (false, 1) => "Elimina…".into(),
         (false, n) => format!("Elimina {n} elementi…"),
     };
-    let menu = column![
-        iced::widget::Column::with_children(actions),
-        container(rule::horizontal(1)).padding([4, 8]),
-        command(delete, Message::Action(Action::Delete(side)))
-    ];
-    let panel = container(menu)
+    items.push(divider());
+    items.push(command(label, Message::Action(Action::Delete(side))));
+    items
+}
+
+/// Preserve the underlying widget tree on open, and prevent clicks through the overlay.
+pub(super) fn overlay<'a>(app: &App, base: Ui<'a>) -> Ui<'a> {
+    let layers = stack![base];
+    let Some((menu, point)) = app
+        .menu
+        .as_ref()
+        .filter(|_| app.page == Page::Files && app.active < app.tabs.len())
+    else {
+        return layers.into();
+    };
+    let items = match menu {
+        Menu::Selection(side) => selection(app, *side),
+        Menu::Directory(folder) => directory(app, folder),
+    };
+    if items.is_empty() {
+        return layers.into();
+    }
+    let anchor = position(*point, app.size, items.len() - 1);
+    let panel = container(iced::widget::Column::with_children(items))
         .padding(6)
         .width(WIDTH)
         .style(|theme: &Theme| container::Style {

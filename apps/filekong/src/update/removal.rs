@@ -176,20 +176,7 @@ impl App {
         if let Err(error) = result {
             self.notice = Some(error);
         }
-        let active = self.active;
-        if side == Side::Remote {
-            let Some(index) = self.tabs.iter().position(|tab| tab.id == id) else {
-                return Task::none();
-            };
-            self.active = index;
-        }
-        let task = if self.pane(side).is_some_and(|p| p.path == folder && !p.busy) {
-            self.reload(side)
-        } else {
-            Task::none()
-        };
-        self.active = active;
-        task
+        self.refresh_folder(side, id, &folder)
     }
 }
 
@@ -209,6 +196,7 @@ mod tests {
             ..Default::default()
         };
         app.tabs.push(Tab {
+            tree: tree::Tree::default(),
             id: 7,
             access,
             pane,

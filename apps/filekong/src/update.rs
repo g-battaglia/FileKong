@@ -5,6 +5,7 @@ use filekong_providers::{Session, Transfer, local_list};
 use iced::widget::operation;
 use tokio::sync::watch;
 
+pub(crate) mod folders;
 mod jobs;
 mod navigation;
 pub(crate) mod removal;
@@ -241,6 +242,7 @@ impl App {
         let mut pane = Pane::default();
         pane.commit(profile.folder.as_str().into(), Navigation::Open, entries);
         self.tabs.push(Tab {
+            tree: tree::Tree::new(&profile.folder, &pane.entries, self.settings.hidden),
             id: token,
             access,
             pane,
@@ -251,6 +253,7 @@ impl App {
         self.notice = None;
         Task::batch([
             remember,
+            self.reveal_current(),
             self.project(Side::Remote),
             self.init_local(),
             self.save(false),
@@ -266,6 +269,7 @@ impl App {
                 | Message::Saved(_)
                 | Message::SystemTheme(_)
                 | Message::Projected(..)
+                | Message::Children(..)
         ) {
             self.menu = None;
         }
@@ -375,6 +379,7 @@ impl App {
                 self.form.pin = None;
             }
             Message::Back => {
+                self.folder = None;
                 self.removal = None;
                 self.tools = tools::Tools::default();
                 self.notice = None;
@@ -393,6 +398,7 @@ impl App {
                     self.active = index;
                     self.page = Page::Files;
                     self.focus = Side::Remote;
+                    return self.reveal_current();
                 }
             }
             Message::Disconnect => {
@@ -402,12 +408,28 @@ impl App {
                     if self.tabs.is_empty() {
                         return self.form(None);
                     }
+                    return self.reveal_current();
                 }
             }
-            Message::Bookmark => return self.bookmark(),
+            Message::Bookmark(path) => return self.bookmark(path),
+            Message::Branch(path) => return self.toggle_branch(path),
+            Message::Children(id, token, path, result) => {
+                return self.children(id, token, path, result);
+            }
+            Message::TreeScroll(offset) => self.tree_offset = offset,
+            Message::DirectoryMenu(folder) => {
+                if self.page == Page::Files {
+                    self.focus = folder.side();
+                    self.menu = Some((Menu::Directory(folder), self.pointer));
+                }
+            }
+            Message::CopyPath(path) => return iced::clipboard::write(path),
+            Message::NewFolder(folder) => return self.new_folder(folder),
+            Message::Created(id, folder, result) => return self.created(id, folder, result),
             Message::Favorite(index) => return self.favorite(index),
             Message::Navigate(side, how, path) => {
                 self.page = Page::Files;
+                self.focus = side;
                 self.tools = tools::Tools::default();
                 return self.navigate(side, how, path);
             }
@@ -453,7 +475,7 @@ impl App {
                         pane.select(index, false, false);
                     }
                     self.focus = side;
-                    self.menu = Some((side, self.pointer));
+                    self.menu = Some((Menu::Selection(side), self.pointer));
                 }
             }
             Message::CloseMenu => {}
@@ -504,6 +526,7 @@ impl App {
             }
             Message::Action(Action::Delete(side)) => return self.request_removal(side),
             Message::Action(action) => {
+                self.notice = None;
                 if let Some(tab) = self.tabs.get(self.active) {
                     self.value = match action {
                         Action::Path => tab.pane.path.clone(),
