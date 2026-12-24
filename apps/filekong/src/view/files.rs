@@ -36,7 +36,7 @@ pub(super) fn sidebar(app: &App) -> Ui<'_> {
             )
             .width(Fill)
             .padding(9)
-            .style(button::subtle)
+            .style(quiet)
             .on_press(Message::Form(Some(i))),
         );
     }
@@ -157,9 +157,21 @@ pub(super) fn browser(app: &App) -> Ui<'_> {
     if info {
         body = body.push(rule::vertical(1)).push(inspector(&tab.pane));
     }
+    let pinned = app
+        .library
+        .bookmarks
+        .iter()
+        .any(|b| b.server == p.id() && b.path.as_str() == tab.pane.path);
     let mut bottom = row![
         tool("Nuova cartella", Message::Action(Action::Folder)),
-        tool("Preferito ±", Message::Bookmark)
+        tool(
+            if pinned {
+                "Rimuovi preferito"
+            } else {
+                "Aggiungi preferito"
+            },
+            Message::Bookmark
+        )
     ]
     .spacing(4)
     .align_y(Center);
@@ -187,7 +199,7 @@ fn heading(p: &Pane, side: Side, sort: Sort, label: &str) -> Ui<'static> {
         " ↑"
     };
     button(text(format!("{label}{arrow}")).size(12).style(muted))
-        .style(button::subtle)
+        .style(quiet)
         .padding([6, 0])
         .on_press(Message::Sort(side, sort))
         .into()
@@ -222,7 +234,7 @@ fn table(app: &App, side: Side, width: f32) -> Ui<'_> {
         .clip(true)
         .padding(6)
         .width(Fill)
-        .style(button::subtle)
+        .style(quiet)
         .on_press(if local {
             Message::Navigate(side, Navigation::Reload, String::new())
         } else {

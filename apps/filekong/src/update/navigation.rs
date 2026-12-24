@@ -121,8 +121,7 @@ impl App {
                     Side::Local => local_list(Path::new(&target)).await,
                     Side::Remote => {
                         let access = access.ok_or(Error::Invalid("Nessuna connessione"))?;
-                        let mut session = Session::connect(&access.profile, &access.secret).await?;
-                        session.list(&RemotePath::try_from(target)?).await
+                        access.list(&RemotePath::try_from(target)?).await
                     }
                 }
             },

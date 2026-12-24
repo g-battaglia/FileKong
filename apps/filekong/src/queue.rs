@@ -10,6 +10,26 @@ pub(crate) struct Access {
     pub profile: Profile,
     /// In-memory secret supplied by the user or their system keyring.
     pub secret: Arc<str>,
+    /// Only directory reads share this channel. Transfers own independent clients.
+    pub browser: Arc<tokio::sync::Mutex<Option<filekong_providers::Session>>>,
+}
+
+impl Access {
+    /// Reuses the control connection but discards it on any failed or cancelled listing.
+    pub async fn list(
+        &self,
+        path: &filekong_core::RemotePath,
+    ) -> filekong_core::Result<Vec<filekong_core::Entry>> {
+        let mut slot = self.browser.lock().await;
+        let mut session = if let Some(session) = slot.take() {
+            session
+        } else {
+            filekong_providers::Session::connect(&self.profile, &self.secret).await?
+        };
+        let rows = session.list(path).await?;
+        *slot = Some(session);
+        Ok(rows)
+    }
 }
 /// A transfer can be retried only after its previous worker has stopped.
 #[derive(Debug, Clone, PartialEq, Eq)]

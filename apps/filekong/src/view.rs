@@ -51,11 +51,20 @@ fn rail(theme: &Theme) -> container::Style {
         color!(0xf2f5fa)
     })
 }
+/// Keep toolbar commands quiet until the pointer is over the action.
+fn quiet(theme: &Theme, status: button::Status) -> button::Style {
+    let mut style = button::text(theme, status);
+    if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+        style.background = Some(theme.extended_palette().background.weak.color.into());
+        style.border = border::rounded(7);
+    }
+    style
+}
 /// Native keyboard focus and hover feedback for secondary commands.
 fn tool<'a>(label: impl Into<String>, action: Message) -> Ui<'a> {
     button(text(label.into()).size(14))
         .padding([7, 10])
-        .style(button::subtle)
+        .style(quiet)
         .on_press(action)
         .into()
 }
@@ -97,9 +106,26 @@ fn back() -> Ui<'static> {
 }
 /// Draws the shared frame and routes to the active page.
 pub(super) fn window(app: &App) -> Ui<'_> {
-    let body:Ui=match app.page {
-        Page::Connect=>connect(app),Page::Files=>files::browser(app),Page::View=>preferences(app),
-        Page::Action(action)=>dialog(app,action),Page::Closing=>container(column![title("Trasferimenti in corso",22),text("Puoi attendere o salvare la coda. I trasferimenti interrotti dovranno essere riavviati manualmente."),row![back(),primary("Salva la coda ed esci",Message::Exit)].spacing(8)].spacing(18).width(440)).center(Fill).into(),
+    let body: Ui = match app.page {
+        Page::Connect => connect(app),
+        Page::Files => files::browser(app),
+        Page::View => preferences(app),
+        Page::Action(action) => dialog(app, action),
+        Page::Closing => {
+            let description = "Puoi attendere o salvare la coda. I trasferimenti interrotti dovranno essere riavviati manualmente.";
+            let buttons = row![back(), primary("Salva la coda ed esci", Message::Exit)].spacing(8);
+            container(
+                column![
+                    title("Trasferimenti in corso", 22),
+                    text(description),
+                    buttons
+                ]
+                .spacing(18)
+                .width(440),
+            )
+            .center(Fill)
+            .into()
+        }
     };
     let mut frame = column![];
     if let Some(notice) = &app.notice {
@@ -127,6 +153,11 @@ fn field<'a>(label: &'static str, hint: &'static str, value: &'a str, kind: Fiel
     let mut input = text_input(hint, value)
         .padding(10)
         .size(15)
+        .style(|theme, status| {
+            let mut style = text_input::default(theme, status);
+            style.border.radius = 7.0.into();
+            style
+        })
         .on_input(move |value| Message::Edit(kind, value))
         .on_submit(Message::Connect);
     if matches!(kind, Field::Address) {
@@ -256,7 +287,11 @@ fn connect(app: &App) -> Ui<'_> {
         }
         if matches!(
             p.protocol,
-            Protocol::Explicit | Protocol::Implicit | Protocol::Sftp
+            Protocol::Explicit
+                | Protocol::Implicit
+                | Protocol::Sftp
+                | Protocol::Davs
+                | Protocol::S3
         ) {
             let ssh = p.protocol == Protocol::Sftp;
             let file = if ssh { &p.key } else { &p.ca };

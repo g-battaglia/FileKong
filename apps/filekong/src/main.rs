@@ -194,7 +194,7 @@ enum Message {
     /// Trust a verified SSH key and reconnect.
     Trust,
     /// Initial listing or connection error.
-    Connected(u64, Result<Arc<Vec<Entry>>, Failure>),
+    Connected(u64, Access, Result<Arc<Vec<Entry>>, Failure>),
     /// Activate a different session.
     Tab(usize),
     /// Drop the active session if idle.
@@ -241,6 +241,8 @@ enum Message {
     Job(u64, JobAction),
     /// Worker finished, failed or was cancelled.
     Finished(u64, State),
+    /// Desktop appearance changes do not reset user choices.
+    SystemTheme(iced::theme::Mode),
     /// A coalesced progress repaint while transfers are active.
     Tick,
     /// Unhandled keyboard or native file drop event.
@@ -269,6 +271,8 @@ struct App {
     form: Form,
     /// User-selected appearance and layout.
     settings: Settings,
+    /// Last observed OS preference.
+    system_theme: iced::theme::Mode,
     /// Saved profiles and bookmarks.
     library: Library,
     /// Local storage, absent if recovery failed.
@@ -325,6 +329,7 @@ impl App {
                 page: Page::Connect,
                 form: initial,
                 settings: Settings::default(),
+                system_theme: iced::theme::Mode::None,
                 library: Library::default(),
                 store,
                 loading: true,
@@ -339,21 +344,48 @@ impl App {
                 value: String::new(),
                 size: iced::Size::new(1080.0, 720.0),
             },
-            load,
+            Task::batch([load, iced::system::theme().map(Message::SystemTheme)]),
         )
     }
-    /// Returning `None` delegates theme selection to the operating system.
-    fn theme(&self) -> Option<Theme> {
-        match self.settings.theme {
-            Appearance::System => None,
-            Appearance::Light => Some(Theme::Light),
-            Appearance::Dark => Some(Theme::Dark),
-        }
+    /// Derives control colors from the same palette as the browser chrome.
+    fn theme(&self) -> Theme {
+        use iced::{color, theme::Palette};
+        let dark = match self.settings.theme {
+            Appearance::System => self.system_theme == iced::theme::Mode::Dark,
+            Appearance::Light => false,
+            Appearance::Dark => true,
+        };
+        let palette = if dark {
+            Palette {
+                background: color!(0x191e2a),
+                text: color!(0xf0f3ff),
+                primary: color!(0x939cf6),
+                success: color!(0x67d8b8),
+                ..Palette::DARK
+            }
+        } else {
+            Palette {
+                background: color!(0xffffff),
+                text: color!(0x18243c),
+                primary: color!(0x484fc6),
+                success: color!(0x087960),
+                ..Palette::LIGHT
+            }
+        };
+        Theme::custom(
+            if dark {
+                "FileKong notte"
+            } else {
+                "FileKong neve"
+            },
+            palette,
+        )
     }
     /// No polling or animation clock while idle.
     fn subscriptions(&self) -> Subscription<Message> {
         let mut events = vec![
             iced::event::listen().map(Message::Event),
+            iced::system::theme_changes().map(Message::SystemTheme),
             window::close_requests().map(|_| Message::Close),
         ];
         if self

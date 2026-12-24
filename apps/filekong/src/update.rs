@@ -97,6 +97,8 @@ impl App {
                 form.insecure = false;
                 form.secret.clear();
                 form.profile.fingerprint = None;
+                form.profile.ca = None;
+                form.profile.key = None;
                 if form.address.contains("://") {
                     let mut p = form.profile.clone();
                     if p.address(&form.address).is_ok() {
@@ -150,29 +152,50 @@ impl App {
                 Err(e) => return self.warn(e),
             }
         }
+        // Re-entering a previously saved host must not bypass its SSH pin.
+        if profile.protocol == Protocol::Sftp
+            && let Some(pin) = self
+                .library
+                .profiles
+                .iter()
+                .find(|saved| {
+                    saved.protocol == profile.protocol
+                        && saved.host.eq_ignore_ascii_case(&profile.host)
+                        && saved.port == profile.port
+                })
+                .and_then(|saved| saved.fingerprint.clone())
+        {
+            profile.fingerprint = Some(pin);
+        }
         let token = self.token();
         self.form.profile = profile.clone();
         self.form.token = token;
         self.form.busy = true;
         self.notice = None;
-        let secret = self.form.secret.clone();
+        let access = Access {
+            profile,
+            secret: self.form.secret.clone().into(),
+            browser: Arc::default(),
+        };
+        let worker = access.clone();
         Task::perform(
             async move {
-                let result = async {
-                    let mut session = Session::connect(&profile, &secret).await?;
-                    session.list(&profile.folder).await
-                }
-                .await;
+                let result = worker.list(&worker.profile.folder).await;
                 result.map(Arc::new).map_err(|e| match e {
                     Error::Fingerprint(pin) => Failure::Pin(pin),
                     other => Failure::Other(other.to_string()),
                 })
             },
-            move |result| Message::Connected(token, result),
+            move |result| Message::Connected(token, access.clone(), result),
         )
     }
     /// Adds a verified endpoint, leaving the password out of the profile store.
-    fn connected(&mut self, token: u64, result: Result<Arc<Vec<Entry>>, Failure>) -> Task<Message> {
+    fn connected(
+        &mut self,
+        token: u64,
+        access: Access,
+        result: Result<Arc<Vec<Entry>>, Failure>,
+    ) -> Task<Message> {
         if token != self.form.token || self.page != Page::Connect {
             return Task::none();
         }
@@ -185,11 +208,11 @@ impl App {
                 return Task::none();
             }
         };
-        let profile = self.form.profile.clone();
+        let profile = access.profile.clone();
         let id = profile.id();
-        let secret: Arc<str> = std::mem::take(&mut self.form.secret).into();
-        let remember = if self.form.remember && !secret.is_empty() {
-            let secret = secret.clone();
+        self.form.secret.clear();
+        let remember = if self.form.remember && !access.secret.is_empty() {
+            let secret = access.secret.clone();
             let key = id.clone();
             Task::perform(
                 async move {
@@ -208,7 +231,7 @@ impl App {
         pane.commit(profile.folder.as_str().into(), Navigation::Open, entries);
         self.tabs.push(Tab {
             id: token,
-            access: Access { profile, secret },
+            access,
             pane,
         });
         self.active = self.tabs.len() - 1;
@@ -247,12 +270,16 @@ impl App {
             Message::Flushed(Ok(())) => return iced::exit(),
             Message::Saved(Err(e)) | Message::Flushed(Err(e)) => return self.warn(e),
             Message::Saved(Ok(())) | Message::Tick => {}
+            Message::SystemTheme(mode) => self.system_theme = mode,
             Message::Dismiss => self.notice = None,
             Message::Form(index) => return self.form(index),
             Message::Edit(field, value) => self.edit(field, value),
             Message::Protocol(p) => {
                 if !self.form.busy {
                     self.form.profile.protocol = p;
+                    self.form.profile.key = None;
+                    self.form.profile.ca = None;
+                    self.form.profile.active = false;
                     self.form.insecure = false;
                     self.edit(Field::Port, p.port().to_string());
                 }
@@ -294,7 +321,9 @@ impl App {
                 self.form.profile.fingerprint = self.form.pin.take();
                 return self.connect();
             }
-            Message::Connected(token, result) => return self.connected(token, result),
+            Message::Connected(token, access, result) => {
+                return self.connected(token, access, result);
+            }
             Message::Back => {
                 self.notice = None;
                 self.form.busy = false;
