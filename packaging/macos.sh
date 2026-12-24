@@ -3,14 +3,16 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 command -v magick >/dev/null || { echo 'ImageMagick is required for the application icon.' >&2; exit 1; }
-cargo build --locked --release -p filekong
+# Use the native Metal-backed renderer in the distributed app. Retain the
+# software renderer as a separate, reproducible Cargo build for diagnostics.
+cargo build --locked --release -p filekong --no-default-features --features gpu --target-dir target/gpu
 version=$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys;print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="filekong"))')
 mkdir -p dist
 stage=$(mktemp -d "$PWD/dist/.package.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 app="$stage/image/FileKong.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$stage/FileKong.iconset"
-install -m 755 target/release/filekong "$app/Contents/MacOS/FileKong"
+install -m 755 target/gpu/release/filekong "$app/Contents/MacOS/FileKong"
 for points in 16 32 128 256 512; do
     for scale in 1 2; do
         suffix=''; if [ "$scale" = '2' ]; then suffix='@2x'; fi

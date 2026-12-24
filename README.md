@@ -53,7 +53,7 @@ The regular Cargo build uses the software renderer. To build with the GPU backen
 cargo run --release --locked -p filekong --no-default-features --features gpu
 ```
 
-For a local `.app` and `.dmg`, run `bash packaging/macos.sh` with ImageMagick and Python 3 installed. On Linux, `bash packaging/linux.sh` builds a Debian package and, if `appimagetool` is installed, an AppImage. Artifacts are written to `dist/`. These builds are not Developer ID signed or notarized.
+For a local `.app` and `.dmg`, run `bash packaging/macos.sh` with ImageMagick and Python 3 installed. The macOS package uses the GPU renderer. On Linux, `bash packaging/linux.sh` builds a Debian package and, if `appimagetool` is installed, an AppImage. Artifacts are written to `dist/`. These builds are not Developer ID signed or notarized.
 
 ## Development
 
