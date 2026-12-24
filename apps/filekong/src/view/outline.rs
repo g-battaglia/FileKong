@@ -1,34 +1,17 @@
 //! Finder-style sidebar: the disclosure triangle and the folder name have separate targets.
 use super::*;
-use iced::widget::{column, text::Wrapping, tooltip};
+use iced::widget::{column, text::Wrapping};
 use update::folders::Folder;
 
 /// Source-list toggle: a window with a separate leading column.
 const SIDEBAR_ICON: &str = "M4 4h16q2 0 2 2v12q0 2-2 2H4q-2 0-2-2V6q0-2 2-2ZM9 4v16M5 8h1M5 11h1";
-
-/// An outline icon with a delayed, descriptive tooltip for unfamiliar actions.
-pub(super) fn icon_button<'a>(path: &str, label: &'static str, action: Message) -> Ui<'a> {
-    tooltip(
-        button(connections::symbol(path, false))
-            .padding([6, 7])
-            .style(quiet)
-            .on_press(action),
-        text(label).size(12),
-        tooltip::Position::Bottom,
-    )
-    .padding(6)
-    .gap(3)
-    .delay(Duration::from_millis(450))
-    .style(rail)
-    .into()
-}
 
 /// Always accessible, even when the sidebar is hidden.
 pub(super) fn toggle<'a>() -> Ui<'a> {
     icon_button(
         SIDEBAR_ICON,
         "Barra laterale",
-        Message::Set(OptionKey::Sidebar),
+        Some(Message::Set(OptionKey::Sidebar)),
     )
 }
 
@@ -73,7 +56,7 @@ fn label<'a>(path: &RemotePath, icon: Ui<'a>, name: &str) -> Ui<'a> {
     )
     .padding(6)
     .delay(Duration::from_millis(750))
-    .style(rail)
+    .style(hint)
     .into()
 }
 
@@ -153,7 +136,7 @@ fn outline<'a>(app: &App, tab: &Tab) -> Ui<'a> {
         rows = rows.push(branch(app, tab, path, *depth));
     }
     rows = rows.push(space().height((count - end) as f32 * tree::HEIGHT));
-    scrollable(rows.width(Fill))
+    scroller(rows.width(Fill))
         .id("folder-tree")
         .height(Fill)
         .on_scroll(|v| Message::TreeScroll(v.absolute_offset().y))
@@ -206,7 +189,7 @@ pub(super) fn sidebar<'a>(app: &App, tab: &Tab) -> Ui<'a> {
     let rail = container(column![
         header,
         section("Preferiti"),
-        container(scrollable(shortcuts)).max_height(87),
+        container(scroller(shortcuts)).max_height(87),
         section("Cartelle"),
         outline(app, tab),
         connect,

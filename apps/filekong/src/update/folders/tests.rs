@@ -3,7 +3,7 @@ use super::*;
 use iced::futures::StreamExt;
 
 /// Build a disposable browser and discard the initial persistent-storage request.
-fn browser(profile: Profile) -> App {
+pub(in crate::update) fn browser(profile: Profile) -> App {
     let (mut app, _) = App::boot();
     app.store = None;
     app.loading = false;

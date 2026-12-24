@@ -3,23 +3,21 @@ use super::*;
 use crate::storage::Group;
 use iced::widget::{column, text::Wrapping};
 
-/// Small original outline symbols, independent of platform font coverage.
+/// Accent-colored symbols identify places in a source list.
 pub(super) fn symbol<'a>(path: &str, selected: bool) -> Ui<'a> {
-    let source = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="{path}" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
-    );
-    svg(svg::Handle::from_memory(source.into_bytes()))
-        .width(18)
-        .height(18)
-        .style(move |theme: &Theme, _| svg::Style {
-            color: Some(if selected {
-                Color::WHITE
-            } else {
-                theme.palette().primary
-            }),
-        })
-        .into()
+    icon(path, 18, move |theme| {
+        if selected {
+            Color::WHITE
+        } else {
+            theme.palette().primary
+        }
+    })
 }
+/// Outline of a pinned server, and the command that pins it.
+const STAR: &str = "m12 2 3 6.4 7 .9-5.1 5 .9 7-5.8-3.4-5.8 3.4.9-7-5.1-5 7-.9Z";
+/// The same star with a bar: removes the pin.
+const UNSTAR: &str = "m12 2 3 6.4 7 .9-5.1 5 .9 7-5.8-3.4-5.8 3.4.9-7-5.1-5 7-.9ZM3 3l18 18";
+
 /// Compact source list selection, with a wide rounded hit area.
 fn source<'a>(content: Ui<'a>, active: bool, message: Message) -> Ui<'a> {
     button(content)
@@ -78,7 +76,7 @@ fn sidebar(app: &App) -> Ui<'_> {
             recent |= group == Group::Recent;
             let active = selected.as_deref() == Some(profile.id().as_str());
             let icon = match group {
-                Group::Pinned => "m12 2 3 6.4 7 .9-5.1 5 .9 7-5.8-3.4-5.8 3.4.9-7-5.1-5 7-.9Z",
+                Group::Pinned => STAR,
                 Group::Recent => "M4 6a10 10 0 1 1-1 11M4 2v5h5M12 7v5l4 2",
                 Group::Saved => "M4 3h16v7H4zM4 14h16v7H4zM7 6.5h1M7 17.5h1",
             };
@@ -136,7 +134,7 @@ fn sidebar(app: &App) -> Ui<'_> {
             Message::Favorite(i),
         ));
     }
-    let mut body = column![drag_area(space()), scrollable(rows).height(Fill)];
+    let mut body = column![drag_area(space()), scroller(rows).height(Fill)];
     if recent {
         body = body.push(tool("Cancella recenti", Message::ClearHistory));
     }
@@ -390,23 +388,28 @@ pub(super) fn page(app: &App) -> Ui<'_> {
                 .iter()
                 .any(|p| p.id() == *id && app.library.group(p) == Group::Pinned)
         });
-        header = header.push(secondary(
+        header = header.push(icon_button(
+            if pinned { UNSTAR } else { STAR },
             if pinned {
                 "Rimuovi dai preferiti"
             } else {
                 "Aggiungi ai preferiti"
             },
-            Message::PinServer,
+            Some(Message::PinServer),
         ));
     }
-    header = header.push(tool("Vista", Message::Preferences));
+    header = header.push(icon_button(
+        SLIDERS,
+        "Vista",
+        (!app.form.busy).then_some(Message::Preferences),
+    ));
     let inset = if app.size.height > 595. && !app.form.advanced {
         42
     } else {
         10
     };
     let panel = container(editor(app)).max_width(460);
-    let body = scrollable(container(panel).center_x(Fill).padding([inset, 20]))
+    let body = scroller(container(panel).center_x(Fill).padding([inset, 20]))
         .width(Fill)
         .height(Fill);
     let right = column![

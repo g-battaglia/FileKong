@@ -4,7 +4,7 @@ use filekong_core::{Comparison, compare};
 use iced::widget::image::Handle;
 
 /// Read-only requests share one cancellable task per window.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Inspect {
     /// Decode a small image or text document locally.
     Preview,
@@ -16,8 +16,10 @@ pub(crate) enum Inspect {
 /// Inspection results contain data, never automatically executed commands.
 #[derive(Clone)]
 pub(crate) enum Report {
-    /// UTF-8 preview or plain diagnostic.
+    /// UTF-8 preview.
     Text(String),
+    /// Diagnostic, kept apart from the contents of a file.
+    Failed(String),
     /// Decoded raster with an enforced pixel budget.
     Image(Handle),
     /// Matching full paths.
@@ -53,7 +55,16 @@ impl App {
         if matches!(kind, Inspect::Search) && query.trim().is_empty() {
             return self.warn("Inserisci una parte del nome da cercare");
         }
-        self.page = Page::Tools;
+        if kind == Inspect::Compare
+            && (self.settings.panel != Panel::Split
+                || self.local.path.is_empty()
+                || self.local.busy
+                || tab.pane.busy)
+        {
+            return self.warn("Apri entrambe le cartelle prima del confronto");
+        }
+        self.notice = None;
+        self.page = Page::Tools(kind);
         let (task, handle) = Task::perform(
             async move {
                 let result = async {
@@ -79,7 +90,7 @@ impl App {
                     }
                 }
                 .await;
-                result.unwrap_or_else(|e| Report::Text(e.to_string()))
+                result.unwrap_or_else(|e| Report::Failed(e.to_string()))
             },
             move |report| Message::Report(token, Arc::new(report)),
         )
@@ -209,10 +220,47 @@ async fn compare_tree(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::update::folders::tests::browser;
+
     #[test]
     /// Previewing binary or very long text cannot create an unbounded text widget.
     fn preview_limits() {
         assert!(decode(vec![0, 1]).is_err());
         assert!(matches!(decode(vec![b'x';40_000]),Ok(Report::Text(s)) if s.len()==16_384));
+    }
+    /// Escape from a focused field closes a sheet, but never leaves the browser or a draft.
+    #[test]
+    fn escape_closes_only_sheets() {
+        let mut app = browser(Profile::default());
+        let _ = app.update(Message::ShowTool(Inspect::Search));
+        assert!(app.page == Page::Tools(Inspect::Search) && app.tools.task.is_none());
+        let _ = app.update(Message::Cancel);
+        assert!(app.page == Page::Files);
+        let _ = app.update(Message::Cancel);
+        assert!(app.page == Page::Files);
+        let _ = app.update(Message::Form(None));
+        let _ = app.update(Message::Cancel);
+        assert!(app.page == Page::Connect);
+    }
+    /// Preferences return to the window they cover, with its unsaved address intact.
+    #[test]
+    fn preferences_keep_connection_draft() {
+        let mut app = browser(Profile::default());
+        let _ = app.update(Message::Form(None));
+        let _ = app.update(Message::Edit(Field::Address, "draft.example.org".into()));
+        let _ = app.update(Message::Preferences);
+        assert!(app.page == Page::View { connection: true });
+        let _ = app.update(Message::Back);
+        assert!(app.page == Page::Connect && app.form.address == "draft.example.org");
+    }
+    /// Without a local folder there is nothing to compare: explain, never start reading.
+    #[test]
+    fn comparison_requires_both_folders() {
+        let mut app = browser(Profile::default());
+        let _ = app.update(Message::ShowTool(Inspect::Compare));
+        let _ = app.update(Message::Inspect(Inspect::Compare));
+        assert!(app.tools.task.is_none() && app.notice.is_some());
+        let _ = app.update(Message::Set(OptionKey::Panel(Panel::Split)));
+        assert!(app.page == Page::Files && app.settings.panel == Panel::Split);
     }
 }

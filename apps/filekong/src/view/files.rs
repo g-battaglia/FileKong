@@ -1,7 +1,6 @@
 //! The one-pane and split browsers share the same virtualized rows.
 use super::*;
 use iced::widget::{column, text::Wrapping};
-use outline::icon_button;
 use update::folders::Folder;
 
 /// Compact file size, distinguishing unknown length from an empty file.
@@ -78,7 +77,7 @@ pub(super) fn browser(app: &App) -> Ui<'_> {
         toolbar = toolbar.push(icon_button(
             "M12 5v14M5 12h14",
             "Nuova connessione",
-            Message::Form(None),
+            Some(Message::Form(None)),
         ));
     }
     let creation_target = if split && app.focus == Side::Local {
@@ -90,7 +89,7 @@ pub(super) fn browser(app: &App) -> Ui<'_> {
         toolbar = toolbar.push(icon_button(
             "M2 6q0-2 2-2h5l3 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2ZM12 10v7M8.5 13.5h7",
             "Nuova cartella",
-            Message::NewFolder(target),
+            Some(Message::NewFolder(target)),
         ));
     }
     let pinned = app
@@ -110,47 +109,60 @@ pub(super) fn browser(app: &App) -> Ui<'_> {
             } else {
                 "Aggiungi ai preferiti"
             },
-            Message::Bookmark(current),
+            Some(Message::Bookmark(current)),
         ))
         .push(icon_button(
             "M3 4h18v16H3ZM12 4v16M6 8h3M15 8h3M6 12h3M15 12h3",
             if split { "Solo server" } else { "Affianca" },
-            Message::Set(OptionKey::Panel(if split {
+            Some(Message::Set(OptionKey::Panel(if split {
                 Panel::Single
             } else {
                 Panel::Split
-            })),
+            }))),
         ))
-        .push(icon_button(
-            "M3 6h5m4 0h9M3 12h11m4 0h3M3 18h4m4 0h10M8 4v4h4V4ZM14 10v4h4v-4ZM7 16v4h4v-4Z",
-            "Vista",
-            Message::Preferences,
-        ))
+        .push(icon_button(SLIDERS, "Vista", Some(Message::Preferences)))
         .push(icon_button(
             "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M7 12h.4M12 12h.4M17 12h.4",
             "Azioni",
-            Message::Tools,
+            Some(Message::Tools),
         ));
-    if !tab.pane.selected.is_empty() {
-        toolbar = toolbar.push(tool("Scarica", Message::Copy(Direction::Download)));
-    }
-    toolbar = toolbar.push(primary("Carica", Message::Copy(Direction::Upload)));
+    // Both transfer directions keep their place, whatever is selected.
+    let download = (!tab.pane.selected.is_empty()).then_some(Message::Copy(Direction::Download));
+    toolbar = toolbar.push(
+        row![
+            command("Scarica", download, false),
+            primary("Carica", Message::Copy(Direction::Upload))
+        ]
+        .padding(iced::Padding::ZERO.left(7))
+        .spacing(6),
+    );
     let mut frame = column![container(toolbar).padding([3, 12]), rule::horizontal(1)];
     if app.tabs.len() > 1 {
         let mut tabs = row![].spacing(5);
         for (i, tab) in app.tabs.iter().enumerate() {
-            tabs = tabs.push(tool(
-                format!(
-                    "{} {}",
-                    if i == app.active { "•" } else { "" },
-                    tab.access.profile.host
-                ),
-                Message::Tab(i),
-            ));
+            let active = i == app.active;
+            tabs = tabs.push(
+                button(text(tab.access.profile.host.as_str()).size(12.5))
+                    .padding([4, 14])
+                    .on_press(Message::Tab(i))
+                    .style(move |theme, status| {
+                        let mut style = quiet(theme, status);
+                        if active {
+                            style.background =
+                                Some(tone(theme, color!(0xe5e5e9), color!(0x48484c)).into());
+                        }
+                        style.border = border::rounded(7);
+                        style
+                    }),
+            );
         }
-        frame = frame.push(
-            scrollable(tabs).direction(scrollable::Direction::Horizontal(Default::default())),
-        );
+        let bar = scrollable::Scrollbar::new().width(4).scroller_width(3);
+        frame = frame
+            .push(
+                scrollable(container(tabs).padding([5, 10]))
+                    .direction(scrollable::Direction::Horizontal(bar)),
+            )
+            .push(rule::horizontal(1));
     }
     let mut body = row![];
     let available = app.size.width - if sidebar_open { SIDEBAR as f32 } else { 0. };
@@ -186,11 +198,14 @@ pub(super) fn browser(app: &App) -> Ui<'_> {
         frame
             .push(rule::horizontal(1))
             .push(
-                container(row![
-                    tool("Azioni…", Message::Tools),
-                    space().width(Fill),
-                    tool("Disconnetti", Message::Disconnect)
-                ])
+                container(
+                    row![
+                        text(p.host.as_str()).size(12).style(muted),
+                        space().width(Fill),
+                        tool("Disconnetti", Message::Disconnect)
+                    ]
+                    .align_y(Center),
+                )
                 .padding([2, 10]),
             )
             .into()
@@ -262,25 +277,32 @@ fn table(app: &App, side: Side, width: f32) -> Ui<'_> {
         return space().into();
     };
     let local = side == Side::Local;
-    let mut path = row![
-        tool(
-            "‹",
-            Message::Navigate(side, Navigation::Back, String::new())
+    let go = |how, path: String| Message::Navigate(side, how, path);
+    let up = parent(p, side);
+    let path = row![
+        icon_button(
+            "M15 5l-7 7 7 7",
+            "Indietro",
+            (!p.past.is_empty()).then(|| go(Navigation::Back, String::new()))
         ),
-        tool(
-            "›",
-            Message::Navigate(side, Navigation::Forward, String::new())
+        icon_button(
+            "M9 5l7 7-7 7",
+            "Avanti",
+            (!p.future.is_empty()).then(|| go(Navigation::Forward, String::new()))
         ),
-        tool(
-            "↑",
-            Message::Navigate(side, Navigation::Open, parent(p, side))
+        icon_button(
+            "M12 20V5M6 11l6-6 6 6",
+            "Cartella superiore",
+            (up != p.path).then(|| go(Navigation::Open, up))
+        ),
+        crumbs(p, side, width),
+        icon_button(
+            "M20 11a8 8 0 1 0-2 7M20 4v7h-7",
+            "Aggiorna",
+            (!p.busy).then(|| go(Navigation::Reload, String::new()))
         )
     ]
     .align_y(Center);
-    path = path.push(crumbs(p, side, width)).push(tool(
-        "↻",
-        Message::Navigate(side, Navigation::Reload, String::new()),
-    ));
     let placeholder = match (app.settings.panel, side) {
         (Panel::Split, Side::Local) => "Cerca sul computer",
         (Panel::Split, Side::Remote) => "Cerca sul server",
@@ -310,7 +332,7 @@ fn table(app: &App, side: Side, width: f32) -> Ui<'_> {
         headings =
             headings.push(container(heading(p, side, Sort::Modified, "Modifica")).width(125));
     }
-    let height = if app.settings.compact { 28. } else { 36. };
+    let height = if app.settings.compact { 26. } else { 32. };
     let range = p.visible(app.size.height, height);
     let mut rows = column![space().height(range.start as f32 * height)];
     for &index in &p.rows[range.clone()] {
@@ -346,18 +368,10 @@ fn table(app: &App, side: Side, width: f32) -> Ui<'_> {
         }
         if show_dates {
             line = line.push(
-                text(
-                    item.modified
-                        .map(|time| {
-                            chrono::DateTime::<chrono::Local>::from(time)
-                                .format("%d/%m/%y  %H:%M")
-                                .to_string()
-                        })
-                        .unwrap_or_default(),
-                )
-                .width(125)
-                .size(13)
-                .style(muted),
+                text(item.modified.map(modified).unwrap_or_default())
+                    .width(125)
+                    .size(13)
+                    .style(muted),
             );
         }
         let line = container(line)
@@ -408,7 +422,9 @@ fn table(app: &App, side: Side, width: f32) -> Ui<'_> {
             .padding(32),
         );
     }
-    let list = scrollable(rows.width(Fill))
+    // The scrollbar gets the gutter beside the rows instead of covering the last column.
+    let rows = container(rows.width(Fill)).padding(iced::Padding::ZERO.right(6));
+    let list = scroller(rows)
         .id(update::list_id(side))
         .height(Fill)
         .on_scroll(move |v| Message::Scroll(side, v.absolute_offset().y));
@@ -421,8 +437,11 @@ fn table(app: &App, side: Side, width: f32) -> Ui<'_> {
     };
     let content = column![
         container(top).padding([7, 10]),
-        container(headings).padding([1, 18]).style(rail),
-        container(list).padding([3, 7]).height(Fill),
+        container(headings).padding([0, 17]),
+        container(rule::horizontal(1)).padding([0, 10]),
+        container(list)
+            .padding(iced::Padding::from([3, 1]).left(7))
+            .height(Fill),
         rule::horizontal(1),
         container(text(status).size(12).style(muted))
             .center_x(Fill)
@@ -441,151 +460,228 @@ fn table(app: &App, side: Side, width: f32) -> Ui<'_> {
     }
     background.into()
 }
+/// Label and value share a baseline and wrap independently of each other.
+fn detail<'a>(label: &'static str, value: String) -> Ui<'a> {
+    row![
+        text(label).size(12.5).style(muted).width(78),
+        text(value).size(12.5).width(Fill)
+    ]
+    .into()
+}
+/// Local time in the compact form used by the list and the details panel.
+fn modified(time: std::time::SystemTime) -> String {
+    chrono::DateTime::<chrono::Local>::from(time)
+        .format("%d/%m/%y  %H:%M")
+        .to_string()
+}
 /// Keeps file metadata in the window instead of opening another one.
 fn inspector(pane: &Pane) -> Ui<'_> {
+    let close = Message::Set(OptionKey::Panel(Panel::Single));
     let mut details = column![
         row![
-            title("Dettagli", 16),
+            title("Dettagli", 12).style(muted),
             space().width(Fill),
-            tool("×", Message::Set(OptionKey::Panel(Panel::Single)))
+            icon_button(CROSS, "Chiudi dettagli", Some(close))
         ]
         .align_y(Center)
     ]
-    .spacing(15);
+    .spacing(14);
     if let Some(item) = pane.one() {
-        details = details.push(title(&item.name, 17));
-        if let Some(n) = item.size {
-            details = details.push(text(bytes(n)));
+        let kind = match (item.link, item.directory) {
+            (true, _) => "Collegamento",
+            (_, true) => "Cartella",
+            _ => "File",
+        };
+        let mut facts = column![detail("Tipo", kind.into())].spacing(6);
+        if let Some(size) = item.size.filter(|_| !item.directory) {
+            facts = facts.push(detail("Dimensione", bytes(size)));
+        }
+        if let Some(time) = item.modified {
+            facts = facts.push(detail("Modifica", modified(time)));
         }
         if let Some(mode) = item.mode {
-            details = details.push(text(format!("Permessi: {mode:o}")));
+            facts = facts.push(detail("Permessi", format!("{mode:o}")));
         }
+        let mut actions = row![].spacing(6);
         if !item.directory && !item.link {
-            details = details.push(tool(
+            actions = actions.push(secondary(
                 "Anteprima",
                 Message::Inspect(update::tools::Inspect::Preview),
             ));
         }
-        details = details.push(primary("Scarica", Message::Copy(Direction::Download)));
+        details = details
+            .push(title(&item.name, 15))
+            .push(facts)
+            .push(actions.push(secondary("Scarica", Message::Copy(Direction::Download))));
     } else {
-        details = details.push(text("Seleziona un file per vedere i dettagli.").style(muted));
+        details = details.push(
+            text("Seleziona un file per vedere i dettagli.")
+                .size(13)
+                .style(muted),
+        );
     }
     container(details)
-        .padding(18)
+        .padding([8, 16])
         .width(245)
         .height(Fill)
         .style(rail)
         .into()
 }
+/// What a job is doing now, with the total whenever the server reported one.
+fn status(item: &Item) -> String {
+    let sample = *item.progress.borrow();
+    match &item.state {
+        State::Ready => "In coda".into(),
+        State::Working if *item.control.borrow() == Control::Paused => "In pausa".into(),
+        State::Working => {
+            let speed = bytes(sample.speed);
+            match item.job.size.filter(|total| *total > 0) {
+                Some(total) => format!("{} di {} · {speed}/s", bytes(sample.bytes), bytes(total)),
+                None => format!("{} · {speed}/s", bytes(sample.bytes)),
+            }
+        }
+        State::Failed(error) => error.clone(),
+        State::Conflict => "Esiste già".into(),
+        State::Cancelled => "Annullato".into(),
+        State::Done => "Completato".into(),
+        State::Restored => "Interrotto".into(),
+    }
+}
+/// File name first, destination and progress below; only relevant commands on the right.
+fn transfer(item: &Item) -> Ui<'_> {
+    let job = &item.job;
+    let (arrow, name, target) = if job.direction == Direction::Upload {
+        let name = job.local.file_name().unwrap_or(job.local.as_os_str());
+        (
+            "M12 19V5M6 11l6-6 6 6",
+            name.to_string_lossy().into_owned(),
+            job.remote.parent().as_str().to_owned(),
+        )
+    } else {
+        let folder = job.local.parent().unwrap_or(&job.local);
+        (
+            "M12 5v14M6 13l6 6 6-6",
+            job.remote.name().to_owned(),
+            folder.display().to_string(),
+        )
+    };
+    let label = column![
+        text(name).size(13).wrapping(Wrapping::None),
+        text(format!("{} · in {target}", status(item)))
+            .size(11.5)
+            .style(muted)
+            .wrapping(Wrapping::None)
+    ]
+    .spacing(2);
+    let mut line = row![
+        icon(arrow, 15, |theme| theme.palette().primary),
+        container(label).width(Fill).clip(true)
+    ]
+    .align_y(Center)
+    .spacing(9);
+    let act = |action| Message::Job(item.id, action);
+    let symbol = |path, label, action| icon_button(path, label, Some(act(action)));
+    let word = |label: &str, action| tool(label, act(action));
+    match item.state {
+        State::Working => {
+            if let Some(total) = job.size.filter(|total| *total > 0) {
+                let done = item.progress.borrow().bytes as f32 / total as f32;
+                let bar = progress_bar(0.0..=1.0, done).girth(5).style(|theme| {
+                    let mut style = progress_bar::primary(theme);
+                    style.background = tone(theme, color!(0xd9d9de), color!(0x4a4a4e)).into();
+                    style.border = border::rounded(3);
+                    style
+                });
+                line = line.push(container(bar).width(140));
+            }
+            let (path, label, signal) = if *item.control.borrow() == Control::Paused {
+                ("M8 5v14l11-7Z", "Riprendi", Control::Running)
+            } else {
+                ("M9 5v14M15 5v14", "Pausa", Control::Paused)
+            };
+            line = line
+                .push(symbol(path, label, JobAction::Signal(signal)))
+                .push(symbol(CROSS, "Annulla", JobAction::Signal(Control::Cancel)));
+        }
+        State::Conflict => {
+            if job.direction == Direction::Download && !job.directory {
+                line = line.push(word("Sostituisci", JobAction::Replace));
+            }
+            line = line
+                .push(word("Conserva entrambi", JobAction::KeepBoth))
+                .push(word("Salta", JobAction::Dismiss));
+        }
+        State::Ready => {
+            line = line.push(word("Priorità", JobAction::First)).push(symbol(
+                CROSS,
+                "Annulla",
+                JobAction::Dismiss,
+            ));
+        }
+        State::Failed(_) | State::Restored => {
+            line = line.push(word("Ricomincia", JobAction::Retry)).push(symbol(
+                CROSS,
+                "Rimuovi",
+                JobAction::Dismiss,
+            ));
+        }
+        State::Done | State::Cancelled => {
+            line = line.push(symbol(CROSS, "Rimuovi", JobAction::Dismiss));
+        }
+    }
+    line.height(40).into()
+}
 /// Shows just the current job unless the user expands the queue.
 pub(super) fn queue(app: &App) -> Ui<'_> {
     let active = app.jobs.iter().filter(|j| j.pending()).count();
-    let mut items = column![].spacing(5);
-    let first = app
+    let expanded = app.settings.queue;
+    let current = app
         .jobs
         .iter()
         .position(|j| j.pending())
         .unwrap_or_else(|| app.jobs.len().saturating_sub(1));
-    for (index, item) in app.jobs.iter().enumerate() {
-        if !app.settings.queue && index != first {
-            continue;
-        }
-        let id = item.id;
-        let j = &item.job;
-        let sample = *item.progress.borrow();
-        let paused = *item.control.borrow() == Control::Paused;
-        let status = match &item.state {
-            State::Ready => "In coda".into(),
-            State::Working if paused => "In pausa".into(),
-            State::Working => format!("{} · {}/s", bytes(sample.bytes), bytes(sample.speed)),
-            State::Failed(error) => error.clone(),
-            State::Conflict => "Esiste già".into(),
-            State::Cancelled => "Annullato".into(),
-            State::Done => "Completato".into(),
-            State::Restored => "Interrotto".into(),
-        };
-        let route = if j.direction == Direction::Upload {
-            format!("↑  {} → {}", j.local.display(), j.remote.as_str())
-        } else {
-            format!("↓  {} → {}", j.remote.as_str(), j.local.display())
-        };
-        let mut line = row![
-            container(
-                column![
-                    text(route).size(13).wrapping(Wrapping::None),
-                    text(status).size(12).style(muted)
-                ]
-                .spacing(3)
-            )
-            .width(Fill)
-            .clip(true)
-        ]
-        .align_y(Center)
-        .spacing(6);
-        let command = |label: &str, action: JobAction| tool(label, Message::Job(id, action));
-        match item.state {
-            State::Working => {
-                if let Some(total) = j.size.filter(|s| *s > 0) {
-                    line = line.push(
-                        container(
-                            progress_bar(0.0..=1.0, sample.bytes as f32 / total as f32).girth(5),
-                        )
-                        .width(126),
-                    );
-                }
-                line = line
-                    .push(command(
-                        if paused { "Riprendi" } else { "Pausa" },
-                        JobAction::Signal(if paused {
-                            Control::Running
-                        } else {
-                            Control::Paused
-                        }),
-                    ))
-                    .push(command("Annulla", JobAction::Signal(Control::Cancel)));
-            }
-            State::Conflict => {
-                if j.direction == Direction::Download && !j.directory {
-                    line = line.push(command("Sostituisci", JobAction::Replace));
-                }
-                line = line
-                    .push(command("Conserva entrambi", JobAction::KeepBoth))
-                    .push(command("Salta", JobAction::Dismiss));
-            }
-            State::Ready => {
-                line = line
-                    .push(command("Priorità", JobAction::First))
-                    .push(command("Annulla", JobAction::Dismiss))
-            }
-            State::Failed(_) | State::Restored => {
-                line = line
-                    .push(command("Ricomincia", JobAction::Retry))
-                    .push(command("×", JobAction::Dismiss))
-            }
-            _ => line = line.push(command("×", JobAction::Dismiss)),
-        }
-        items = items.push(line);
-    }
-    let h = if app.settings.queue {
-        (app.jobs.len() as f32 * 46.).min(app.size.height * 0.27)
+    let items = app
+        .jobs
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| expanded || *index == current)
+        .map(|(_, item)| transfer(item));
+    let height = if expanded {
+        (app.jobs.len() as f32 * 40.).min(app.size.height * 0.27)
     } else {
-        43.
+        40.
     };
-    container(
+    let arrow = if expanded {
+        "M6 9l6 6 6-6"
+    } else {
+        "M6 15l6-6 6 6"
+    };
+    let toggle = button(
         row![
-            tool(
-                format!(
-                    "Trasferimenti  {active}  {}",
-                    if app.settings.queue { "⌄" } else { "⌃" }
-                ),
-                Message::Set(OptionKey::Queue)
-            ),
-            scrollable(items).width(Fill).height(h)
+            icon(arrow, 13, ink),
+            title("Trasferimenti", 13),
+            text(active.to_string()).size(12).style(muted)
         ]
         .align_y(Center)
-        .spacing(10),
+        .spacing(7),
     )
-    .padding([8, 12])
-    .style(rail)
+    .padding([6, 8])
+    .style(quiet)
+    .on_press(Message::Set(OptionKey::Queue));
+    let items = iced::widget::Column::with_children(items).width(Fill);
+    let gutter = iced::Padding::ZERO.right(if expanded { 12 } else { 0 });
+    let list = scroller(container(items).padding(gutter));
+    column![
+        rule::horizontal(1),
+        container(
+            row![
+                container(toggle).padding([5, 0]),
+                list.width(Fill).height(height)
+            ]
+            .spacing(14),
+        )
+        .padding([5, 10])
+        .style(rail)
+    ]
     .into()
 }

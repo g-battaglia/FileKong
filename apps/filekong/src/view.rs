@@ -8,7 +8,7 @@ use iced::{
     border, color,
     widget::{
         button, checkbox, column, container, mouse_area, pick_list, progress_bar, row, rule,
-        scrollable, space, svg, text, text_input,
+        scrollable, space, svg, text, text_input, tooltip,
     },
 };
 use std::path::Path;
@@ -17,12 +17,19 @@ mod connections;
 mod context;
 mod files;
 mod outline;
+mod sheets;
 mod tools;
 
 /// The same width is used when the sidebar is embedded in the browser.
 const SIDEBAR: u32 = 224;
 /// One native Iced widget tree, never web content.
 type Ui<'a> = Element<'a, Message>;
+
+/// Three sliders: preferences for the current window.
+const SLIDERS: &str =
+    "M3 6h5m4 0h9M3 12h11m4 0h3M3 18h4m4 0h10M8 4v4h4V4ZM14 10v4h4v-4ZM7 16v4h4v-4Z";
+/// Closes or cancels the item it belongs to.
+const CROSS: &str = "M6 6l12 12M18 6 6 18";
 
 /// Selects semantic surface colors without hard-coding one appearance.
 fn tone(theme: &Theme, light: Color, dark: Color) -> Color {
@@ -47,6 +54,68 @@ fn title<'a>(label: impl Into<String>, size: u32) -> iced::widget::Text<'a> {
         weight: iced::font::Weight::Semibold,
         ..UI_FONT
     })
+}
+/// Single-stroke glyphs on a shared 24-unit grid, independent of platform font coverage.
+fn icon<'a>(path: &str, size: u32, ink: impl Fn(&Theme) -> Color + 'a) -> Ui<'a> {
+    let source = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="{path}" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
+    );
+    svg(svg::Handle::from_memory(source.into_bytes()))
+        .width(size)
+        .height(size)
+        .style(move |theme, _| svg::Style {
+            color: Some(ink(theme)),
+        })
+        .into()
+}
+/// Toolbar glyphs stay neutral, so the accent is left to selection and default actions.
+fn ink(theme: &Theme) -> Color {
+    tone(theme, color!(0x4a4b52), color!(0xd2d2d7))
+}
+/// An outline icon with a delayed, descriptive tooltip. `None` renders a disabled control.
+fn icon_button<'a>(path: &str, label: &'static str, action: Option<Message>) -> Ui<'a> {
+    let enabled = action.is_some();
+    let glyph = icon(path, 18, move |theme| {
+        // The SVG tint ignores alpha, so the disabled state needs an opaque color.
+        if enabled {
+            ink(theme)
+        } else {
+            tone(theme, color!(0xbcbcc3), color!(0x646469))
+        }
+    });
+    tooltip(
+        button(glyph)
+            .padding([6, 7])
+            .style(quiet)
+            .on_press_maybe(action),
+        text(label).size(12),
+        tooltip::Position::Bottom,
+    )
+    .padding(6)
+    .gap(3)
+    .delay(Duration::from_millis(450))
+    .style(hint)
+    .into()
+}
+/// Tooltips float above the rail, so they need their own edge.
+fn hint(theme: &Theme) -> container::Style {
+    rail(theme).border(border::rounded(6).width(0.8).color(line(theme)))
+}
+/// Slim overlay scrollbars without the toolkit's permanently visible track.
+fn scroller<'a>(content: impl Into<Ui<'a>>) -> iced::widget::Scrollable<'a, Message> {
+    let bar = scrollable::Scrollbar::new().width(9).scroller_width(6);
+    scrollable(content)
+        .direction(scrollable::Direction::Vertical(bar))
+        .style(|theme, status| {
+            let mut style = scrollable::default(theme, status);
+            let active = !matches!(status, scrollable::Status::Active { .. });
+            let thumb = tone(theme, Color::BLACK, Color::WHITE);
+            style.vertical_rail.background = None;
+            style.vertical_rail.scroller.background =
+                thumb.scale_alpha(if active { 0.38 } else { 0.2 }).into();
+            style.vertical_rail.scroller.border = border::rounded(3);
+            style
+        })
 }
 /// A secondary label suitable for the sidebar and grouped forms.
 fn muted(theme: &Theme) -> text::Style {
@@ -124,13 +193,18 @@ fn capsule(theme: &Theme, status: button::Status, accent: bool) -> button::Style
     } else if status == button::Status::Hovered {
         background = background.scale_alpha(0.9);
     }
+    let mut label = if accent {
+        Color::WHITE
+    } else {
+        theme.palette().text
+    };
+    if status == button::Status::Disabled {
+        background = background.scale_alpha(0.45);
+        label = label.scale_alpha(0.4);
+    }
     button::Style {
         background: Some(background.into()),
-        text_color: if accent {
-            Color::WHITE
-        } else {
-            theme.palette().text
-        },
+        text_color: label,
         border: border::rounded(18),
         ..Default::default()
     }
@@ -143,29 +217,26 @@ fn tool<'a>(label: impl Into<String>, action: Message) -> Ui<'a> {
         .on_press(action)
         .into()
 }
+/// Capsule button whose disabled state keeps its place in the layout.
+fn command<'a>(label: impl Into<String>, action: Option<Message>, accent: bool) -> Ui<'a> {
+    let label = if accent {
+        title(label, 13)
+    } else {
+        text(label.into()).size(13)
+    };
+    button(label)
+        .padding([6, 14])
+        .style(move |t, s| capsule(t, s, accent))
+        .on_press_maybe(action)
+        .into()
+}
 /// Default dialog action with a predictable hit target.
 fn primary<'a>(label: &'static str, action: Message) -> Ui<'a> {
-    button(title(label, 13))
-        .padding([7, 19])
-        .style(|t, s| capsule(t, s, true))
-        .on_press(action)
-        .into()
+    command(label, Some(action), true)
 }
 /// Secondary dialog action.
 fn secondary<'a>(label: &'static str, action: Message) -> Ui<'a> {
-    button(text(label).size(13))
-        .padding([7, 15])
-        .style(|t, s| capsule(t, s, false))
-        .on_press(action)
-        .into()
-}
-/// Mutually exclusive presentation choices.
-fn choice<'a>(label: &'static str, active: bool, setting: OptionKey) -> Ui<'a> {
-    button(text(label).size(13))
-        .padding([6, 13])
-        .style(move |t, s| capsule(t, s, active))
-        .on_press(Message::Set(setting))
-        .into()
+    command(label, Some(action), false)
 }
 /// Cancel without submitting a draft.
 fn back<'a>() -> Ui<'a> {
@@ -178,40 +249,60 @@ fn drag_area<'a>(content: impl Into<Ui<'a>>) -> Ui<'a> {
         .on_double_click(Message::Zoom)
         .into()
 }
-/// Render the active page and reserve native titlebar space for secondary pages.
-pub(super) fn window(app: &App) -> Ui<'_> {
-    let body = match app.page {
-        Page::Connect => connections::page(app),
-        Page::Files => files::browser(app),
-        Page::View => preferences(app),
-        Page::Action(_) => files::browser(app).map(|_| Message::Tick),
-        Page::Tools => tools::page(app),
-        Page::Closing => {
-            let description = "Puoi attendere o salvare la coda. I trasferimenti interrotti dovranno essere riavviati manualmente.";
-            let buttons = row![back(), primary("Salva la coda ed esci", Message::Exit)].spacing(8);
-            container(
-                column![
-                    title("Trasferimenti in corso", 20),
-                    text(description),
-                    buttons
-                ]
-                .spacing(18)
-                .width(440),
-            )
-            .center(Fill)
-            .into()
-        }
-    };
-    let mut frame = column![];
-    if cfg!(target_os = "macos")
-        && !matches!(app.page, Page::Connect | Page::Files | Page::Action(_))
-    {
-        frame = frame.push(drag_area(space()));
+/// A card floating over the dimmed window it was opened from. Diagnostics stay inside it.
+fn sheet<'a>(
+    app: &'a App,
+    caption: impl Into<String>,
+    width: u32,
+    content: impl Into<Ui<'a>>,
+    actions: impl Into<Ui<'a>>,
+) -> Ui<'a> {
+    let mut body = column![title(caption, 17), content.into()].spacing(14);
+    if let Some(notice) = &app.notice {
+        body = body.push(text(notice).size(13).style(text::danger));
     }
-    frame = frame.push(container(body).width(Fill).height(Fill));
-    if let Some(notice) = &app.notice
-        && !matches!(app.page, Page::Action(_))
-    {
+    let card = container(body.push(actions))
+        .width(width)
+        .padding(22)
+        .style(|theme: &Theme| container::Style {
+            background: Some(tone(theme, color!(0xfafafb), color!(0x323235)).into()),
+            border: border::rounded(17).width(1).color(line(theme)),
+            shadow: iced::Shadow {
+                color: Color::BLACK.scale_alpha(0.24),
+                offset: iced::Vector::new(0., 7.),
+                blur_radius: 22.,
+            },
+            ..Default::default()
+        });
+    // Capture every pointer press, including clicks on the dimmed window.
+    iced::widget::opaque(
+        container(card)
+            .center(Fill)
+            .padding(16)
+            .style(|_| container::background(Color::BLACK.scale_alpha(0.27))),
+    )
+}
+/// Render the current window, then at most one sheet above it.
+pub(super) fn window(app: &App) -> Ui<'_> {
+    let sheet = match app.page {
+        Page::Connect | Page::Files => None,
+        Page::View { .. } => Some(sheets::preferences(app)),
+        Page::Tools(kind) => Some(tools::sheet_for(app, kind)),
+        Page::Action(action) => Some(sheets::action(app, action)),
+        Page::Closing => Some(sheets::closing(app)),
+    };
+    let connecting =
+        app.tabs.is_empty() || matches!(app.page, Page::Connect | Page::View { connection: true });
+    let mut body = if connecting {
+        connections::page(app)
+    } else {
+        files::browser(app)
+    };
+    if sheet.is_some() {
+        body = body.map(|_| Message::Tick);
+    }
+    let mut frame = column![container(body).width(Fill).height(Fill)];
+    if let Some(notice) = app.notice.as_ref().filter(|_| sheet.is_none()) {
         frame = frame.push(
             container(
                 row![
@@ -224,254 +315,13 @@ pub(super) fn window(app: &App) -> Ui<'_> {
             .style(rail),
         );
     }
-    if matches!(app.page, Page::Files | Page::Action(_)) && !app.jobs.is_empty() {
+    if !connecting && !app.jobs.is_empty() {
         frame = frame.push(files::queue(app));
     }
     // Keep the browser at the same widget-tree position while a sheet is open.
     // This preserves scroll offsets in both panes and the directory outline.
-    if let Page::Action(action) = app.page {
-        return iced::widget::stack![frame, dialog(app, action)].into();
+    match sheet {
+        Some(sheet) => iced::widget::stack![frame, sheet].into(),
+        None => context::overlay(app, frame.into()),
     }
-    context::overlay(app, frame.into())
-}
-
-/// Keeps appearance controls out of the everyday toolbar.
-fn preferences(app: &App) -> Ui<'_> {
-    let s = &app.settings;
-    let mut options = column![
-        row![
-            title("Vista e trasferimenti", 21),
-            space().width(Fill),
-            back()
-        ]
-        .align_y(Center),
-        title("Tema", 14),
-        row![
-            choice(
-                "Sistema",
-                s.theme == Appearance::System,
-                OptionKey::Theme(Appearance::System)
-            ),
-            choice(
-                "Chiaro",
-                s.theme == Appearance::Light,
-                OptionKey::Theme(Appearance::Light)
-            ),
-            choice(
-                "Scuro",
-                s.theme == Appearance::Dark,
-                OptionKey::Theme(Appearance::Dark)
-            )
-        ]
-        .spacing(6),
-        title("Spazio di lavoro", 14),
-        row![
-            choice(
-                "Solo server",
-                s.panel == Panel::Single,
-                OptionKey::Panel(Panel::Single)
-            ),
-            choice(
-                "Affianca",
-                s.panel == Panel::Split,
-                OptionKey::Panel(Panel::Split)
-            ),
-            choice(
-                "Dettagli",
-                s.panel == Panel::Info,
-                OptionKey::Panel(Panel::Info)
-            )
-        ]
-        .spacing(6)
-    ]
-    .spacing(14)
-    .width(460);
-    if s.panel == Panel::Split {
-        options = options.push(
-            row![
-                text("Pannello locale").size(13),
-                iced::widget::slider(25..=75, s.split, |v| Message::Set(OptionKey::Split(v))),
-                text(format!("{}%", s.split)).size(13)
-            ]
-            .align_y(Center)
-            .spacing(12),
-        );
-    }
-    for (label, value, key) in [
-        ("Albero delle cartelle", s.sidebar, OptionKey::Sidebar),
-        ("Righe compatte", s.compact, OptionKey::Compact),
-        ("Mostra file nascosti", s.hidden, OptionKey::Hidden),
-        ("Colonna dimensione", s.sizes, OptionKey::Sizes),
-        ("Colonna modifica", s.dates, OptionKey::Dates),
-        ("Espandi trasferimenti", s.queue, OptionKey::Queue),
-    ] {
-        options = options.push(
-            checkbox(value)
-                .size(15)
-                .style(check)
-                .label(label)
-                .text_size(14)
-                .on_toggle(move |_| Message::Set(key)),
-        );
-    }
-    options = options.push(rule::horizontal(1)).push(
-        row![
-            text("Trasferimenti simultanei per server")
-                .size(14)
-                .width(Fill),
-            pick_list(
-                [1, 2, 3, 4, 5, 6, 7, 8],
-                Some(s.parallel),
-                |v| Message::Set(OptionKey::Parallel(v))
-            )
-            .style(popup)
-            .text_size(13)
-        ]
-        .align_y(Center),
-    );
-    options = options.push(
-        row![
-            text("KiB/s per file (0 = illimitati)").size(14).width(Fill),
-            pick_list(
-                [0, 128, 512, 1024, 4096, 8192, 16384],
-                Some(s.bandwidth),
-                |v| Message::Set(OptionKey::Limit(v))
-            )
-            .style(popup)
-            .text_size(13)
-        ]
-        .align_y(Center),
-    );
-    options = options.push(row![
-        tool("Ripristina vista", Message::Set(OptionKey::Reset)),
-        space().width(Fill),
-        primary("Fine", Message::Back)
-    ]);
-    scrollable(container(options).center_x(Fill).padding(24)).into()
-}
-
-/// Destructive commands name the target and require a second action.
-fn dialog(app: &App, action: Action) -> Ui<'_> {
-    let (caption, ok) = match action {
-        Action::Folder => ("Nuova cartella", "Crea"),
-        Action::Rename => ("Rinomina", "Rinomina"),
-        Action::Delete(Side::Remote) => ("Elimina dal server?", "Elimina"),
-        Action::Delete(Side::Local) => ("Sposta nel Cestino?", "Sposta nel Cestino"),
-        Action::Path => ("Vai alla cartella", "Apri"),
-    };
-    let mut content = column![title(caption, 18)].spacing(14).width(390);
-    if action == Action::Folder
-        && let Some((_, folder)) = &app.folder
-    {
-        let source = match folder.side() {
-            Side::Local => "Sul computer",
-            Side::Remote => &app.tabs[app.active].access.profile.host,
-        };
-        content = content.push(
-            text(format!("{source}  ›  {}", folder.path()))
-                .size(13)
-                .style(muted),
-        );
-    }
-    if let Action::Delete(side) = action {
-        let Some(targets) = &app.removal else {
-            return back();
-        };
-        let count = targets.entries.len();
-        let origin = if side == Side::Remote {
-            format!("{} · {}", targets.host, targets.folder)
-        } else {
-            format!("Sul computer · {}", targets.folder)
-        };
-        let warning = if side == Side::Local {
-            "Solo gli elementi locali verranno spostati nel Cestino. Il server non verrà modificato."
-        } else if targets.entries.iter().any(|entry| entry.directory) {
-            "L’eliminazione sul server è definitiva. Le cartelle non vuote non vengono rimosse."
-        } else {
-            "L’eliminazione sul server è definitiva. I file locali non verranno modificati."
-        };
-        let mut names = column![].spacing(4).padding([0, 6]);
-        for item in &targets.entries {
-            names = names.push(text(&item.name).size(14));
-        }
-        content = content
-            .push(text(origin).size(13).style(muted))
-            .push(title(
-                if count == 1 {
-                    "1 elemento".to_string()
-                } else {
-                    format!("{count} elementi")
-                },
-                14,
-            ))
-            .push(
-                container(scrollable(names))
-                    .max_height(152)
-                    .padding(10)
-                    .width(Fill)
-                    .style(|theme| rail(theme).border(border::rounded(9))),
-            )
-            .push(text(warning).size(14));
-    } else {
-        content = content.push(
-            text_input(
-                if action == Action::Folder {
-                    "Nome cartella"
-                } else {
-                    ""
-                },
-                &app.value,
-            )
-            .id("action")
-            .on_input(|s| Message::Edit(Field::Value, s))
-            .on_submit(Message::Confirm)
-            .padding(8)
-            .size(14)
-            .style(input_style),
-        );
-    }
-    if let Some(notice) = &app.notice {
-        content = content.push(text(notice).size(13).style(|theme: &Theme| text::Style {
-            color: Some(theme.palette().danger),
-        }));
-    }
-    let confirm: Ui = if matches!(action, Action::Delete(_)) {
-        button(ok)
-            .on_press(Message::Confirm)
-            .style(|t: &Theme, s| button::Style {
-                background: Some(t.palette().danger.into()),
-                ..capsule(t, s, true)
-            })
-            .padding([7, 16])
-            .into()
-    } else {
-        primary(ok, Message::Confirm)
-    };
-    let card = container(
-        content.push(
-            row![
-                space().width(Fill),
-                secondary("Annulla", Message::Back),
-                confirm
-            ]
-            .spacing(8)
-            .align_y(Center),
-        ),
-    )
-    .padding(22)
-    .style(|theme: &Theme| container::Style {
-        background: Some(tone(theme, color!(0xfafafb), color!(0x323235)).into()),
-        border: border::rounded(17).width(1).color(line(theme)),
-        shadow: iced::Shadow {
-            color: Color::BLACK.scale_alpha(0.24),
-            offset: iced::Vector::new(0., 7.),
-            blur_radius: 22.,
-        },
-        ..Default::default()
-    });
-    // The sheet captures every pointer press, including clicks on the dimmed browser.
-    let sheet = container(card)
-        .center(Fill)
-        .style(|_| container::background(Color::BLACK.scale_alpha(0.27)));
-    iced::widget::opaque(sheet)
 }

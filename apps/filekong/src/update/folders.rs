@@ -3,7 +3,7 @@ use super::*;
 use filekong_core::checked_name;
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 /// Explicit destination, never derived from the current selection after a dialog opens.
 #[derive(Clone, Debug, PartialEq, Eq)]

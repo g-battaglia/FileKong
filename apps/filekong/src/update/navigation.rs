@@ -363,6 +363,9 @@ impl App {
                 }
                 let side = self.focus;
                 match key.as_ref() {
+                    Key::Character("f" | "F") if modifiers.command() && modifiers.shift() => {
+                        return self.update(Message::ShowTool(tools::Inspect::Search));
+                    }
                     Key::Character("f") if modifiers.command() => {
                         return operation::focus("search");
                     }

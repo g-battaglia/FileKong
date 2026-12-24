@@ -375,6 +375,9 @@ impl App {
             Message::Connected(token, access, result) => {
                 return self.connected(token, access, result);
             }
+            Message::Back if matches!(self.page, Page::View { connection: true }) => {
+                self.page = Page::Connect;
+            }
             Message::Back if self.page == Page::Connect && self.form.pin.is_some() => {
                 self.form.pin = None;
             }
@@ -391,8 +394,21 @@ impl App {
                     Page::Files
                 };
             }
-            Message::Preferences => self.page = Page::View,
-            Message::Set(key) => return self.configure(key),
+            Message::Preferences => {
+                if !self.form.busy {
+                    self.notice = None;
+                    self.page = Page::View {
+                        connection: self.page == Page::Connect,
+                    };
+                }
+            }
+            Message::Set(key) => {
+                // The local folder still has to be chosen, so reveal the panel it is in.
+                if self.page == Page::Tools(tools::Inspect::Compare) {
+                    self.page = Page::Files;
+                }
+                return self.configure(key);
+            }
             Message::Tab(index) => {
                 if index < self.tabs.len() {
                     self.active = index;
@@ -478,6 +494,11 @@ impl App {
                     self.menu = Some((Menu::Selection(side), self.pointer));
                 }
             }
+            Message::Cancel => {
+                if !matches!(self.page, Page::Connect | Page::Files) {
+                    return self.update(Message::Back);
+                }
+            }
             Message::CloseMenu => {}
             Message::Select(side, index) => {
                 self.focus = side;
@@ -490,9 +511,21 @@ impl App {
             }
             Message::Open(side, index) => return self.open(side, index),
             Message::Tools => {
-                self.page = Page::Tools;
+                if self.page == Page::Files && self.active < self.tabs.len() {
+                    self.menu = Some((Menu::Actions, self.pointer));
+                }
+            }
+            Message::ShowTool(kind) => {
+                if self.page != Page::Files || self.active >= self.tabs.len() {
+                    return Task::none();
+                }
+                self.page = Page::Tools(kind);
                 self.tools = tools::Tools::default();
                 self.value.clear();
+                self.notice = None;
+                if kind == tools::Inspect::Search {
+                    return operation::focus("recursive-search");
+                }
             }
             Message::Inspect(kind) => return self.inspect(kind),
             Message::Report(token, report) => {

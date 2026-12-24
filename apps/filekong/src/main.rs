@@ -113,10 +113,13 @@ enum Page {
     Connect,
     /// File browser.
     Files,
-    /// Resettable visual preferences.
-    View,
-    /// Contextual file actions and inspection results.
-    Tools,
+    /// Preferences float above the window they were opened from.
+    View {
+        /// Keep even an unsaved connection draft visible and return to it on close.
+        connection: bool,
+    },
+    /// One focused search, comparison or preview sheet.
+    Tools(update::tools::Inspect),
     /// Confirmation for a file operation.
     Action(Action),
     /// Explicit decision when work is still queued.
@@ -209,6 +212,8 @@ enum Failure {
 /// Exactly one target, even if a different row was selected before a background click.
 #[derive(Clone)]
 enum Menu {
+    /// Toolbar popover for remote actions, including recursive search and comparison.
+    Actions,
     /// Commands on selected file rows.
     Selection(Side),
     /// Commands on the background directory or a named sidebar branch.
@@ -306,10 +311,14 @@ enum Message {
     Open(Side, usize),
     /// Open the menu for the clicked row, preserving an existing group selection.
     Context(Side, usize),
+    /// Escape pressed inside a text field closes the sheet that contains it.
+    Cancel,
     /// Dismiss a context menu without acting on the underlying row.
     CloseMenu,
-    /// Open the tools page for the selection.
+    /// Open the toolbar menu without leaving the current file list.
     Tools,
+    /// Show the query or comparison sheet without starting a network operation.
+    ShowTool(update::tools::Inspect),
     /// Inspect the current item or folder.
     Inspect(update::tools::Inspect),
     /// Complete an inspection if still current.
@@ -506,6 +515,14 @@ impl App {
                 ) || status == iced::event::Status::Ignored
                 {
                     Some(Message::Event(event))
+                } else if matches!(
+                    event,
+                    iced::Event::Keyboard(keyboard::Event::KeyPressed {
+                        key: keyboard::Key::Named(keyboard::key::Named::Escape),
+                        ..
+                    })
+                ) {
+                    Some(Message::Cancel)
                 } else {
                     None
                 }
