@@ -1,4 +1,4 @@
-//! Presentation and Italian copy. All actions are typed messages.
+//! Shared desktop widgets and window chrome. All sizes are in logical pixels.
 use super::*;
 use iced::{
     Alignment::Center,
@@ -13,11 +13,23 @@ use iced::{
 };
 use std::path::Path;
 
+mod connections;
 mod files;
 mod tools;
 
-/// A native widget tree, never web content.
+/// The same width is used when the sidebar is embedded in the browser.
+const SIDEBAR: u32 = 224;
+/// One native Iced widget tree, never web content.
 type Ui<'a> = Element<'a, Message>;
+
+/// Selects semantic surface colors without hard-coding one appearance.
+fn tone(theme: &Theme, light: Color, dark: Color) -> Color {
+    if theme.extended_palette().is_dark {
+        dark
+    } else {
+        light
+    }
+}
 /// Original app mark; Iced caches the SVG by its contents.
 fn logo<'a>(size: u32) -> Ui<'a> {
     svg(svg::Handle::from_memory(
@@ -27,88 +39,147 @@ fn logo<'a>(size: u32) -> Ui<'a> {
     .height(size)
     .into()
 }
-/// Consistent typographic hierarchy without a bundled font.
+/// Consistent typographic hierarchy without redistributing system fonts.
 fn title<'a>(label: impl Into<String>, size: u32) -> iced::widget::Text<'a> {
     text(label.into()).size(size).font(iced::Font {
         weight: iced::font::Weight::Semibold,
         ..iced::Font::DEFAULT
     })
 }
-/// A restrained, readable secondary color on both surfaces.
+/// A secondary label suitable for the sidebar and grouped forms.
 fn muted(theme: &Theme) -> text::Style {
     text::Style {
-        color: Some(if theme.extended_palette().is_dark {
-            color!(0xafbcd1)
-        } else {
-            color!(0x57677f)
-        }),
+        color: Some(tone(theme, color!(0x62646d), color!(0xb1b2ba))),
     }
 }
-/// Low contrast backgrounds separate tools from the file table.
+/// Low-contrast chrome keeps the file list on the foremost surface.
 fn rail(theme: &Theme) -> container::Style {
-    container::background(if theme.extended_palette().is_dark {
-        color!(0x1e2330)
-    } else {
-        color!(0xf2f5fa)
-    })
+    container::background(tone(theme, color!(0xf0f0f3), color!(0x2b2b2e)))
 }
-/// Keep toolbar commands quiet until the pointer is over the action.
+/// Thin separators instead of the toolkit's default high-contrast outline.
+fn line(theme: &Theme) -> Color {
+    tone(
+        theme,
+        Color::BLACK.scale_alpha(0.13),
+        Color::WHITE.scale_alpha(0.13),
+    )
+}
+/// Rounded input wells with a clear accent ring only while editing.
+fn input_style(theme: &Theme, status: text_input::Status) -> text_input::Style {
+    let mut style = text_input::default(theme, status);
+    let focused = matches!(status, text_input::Status::Focused { .. });
+    style.background = tone(theme, Color::WHITE, color!(0x404043)).into();
+    style.border = border::rounded(8)
+        .color(if focused {
+            theme.palette().primary.scale_alpha(0.84)
+        } else {
+            line(theme)
+        })
+        .width(if focused { 2.0 } else { 0.8 });
+    style.placeholder = tone(theme, color!(0x868690), color!(0xb1b1b7));
+    style
+}
+/// A pop-up button uses the same corner curvature as adjacent text fields.
+fn popup(theme: &Theme, status: pick_list::Status) -> pick_list::Style {
+    let mut style = pick_list::default(theme, status);
+    style.background = tone(theme, color!(0xf4f4f6), color!(0x48484b)).into();
+    style.border = border::rounded(8).width(0.8).color(line(theme));
+    style.handle_color = theme.palette().primary;
+    style
+}
+/// A small square with a continuous-looking radius, separate from pill buttons.
+fn check(theme: &Theme, status: checkbox::Status) -> checkbox::Style {
+    let mut style = checkbox::primary(theme, status);
+    style.border.radius = 4.5.into();
+    style
+}
+/// Quiet controls get a rounded tracking area on hover.
 fn quiet(theme: &Theme, status: button::Status) -> button::Style {
     let mut style = button::text(theme, status);
     if matches!(status, button::Status::Hovered | button::Status::Pressed) {
-        style.background = Some(theme.extended_palette().background.weak.color.into());
-        style.border = border::rounded(7);
+        style.background = Some(
+            tone(
+                theme,
+                Color::BLACK.scale_alpha(0.065),
+                Color::WHITE.scale_alpha(0.1),
+            )
+            .into(),
+        );
     }
+    style.border = border::rounded(10);
     style
 }
-/// Native keyboard focus and hover feedback for secondary commands.
+/// Filled, capsule-shaped default and auxiliary actions.
+fn capsule(theme: &Theme, status: button::Status, accent: bool) -> button::Style {
+    let pressed = status == button::Status::Pressed;
+    let mut background = if accent {
+        tone(theme, color!(0x006ce3), color!(0x087cf0))
+    } else {
+        tone(theme, color!(0xe5e5e9), color!(0x454548))
+    };
+    if pressed {
+        background = background.scale_alpha(0.72);
+    } else if status == button::Status::Hovered {
+        background = background.scale_alpha(0.9);
+    }
+    button::Style {
+        background: Some(background.into()),
+        text_color: if accent {
+            Color::WHITE
+        } else {
+            theme.palette().text
+        },
+        border: border::rounded(18),
+        ..Default::default()
+    }
+}
+/// Standard secondary toolbar command.
 fn tool<'a>(label: impl Into<String>, action: Message) -> Ui<'a> {
-    button(text(label.into()).size(14))
-        .padding([7, 10])
+    button(text(label.into()).size(13))
+        .padding([6, 10])
         .style(quiet)
         .on_press(action)
         .into()
 }
-/// Indigo is reserved for the main action in each context.
-fn primary(label: &'static str, action: Message) -> Ui<'static> {
-    button(title(label, 14))
-        .padding([9, 16])
+/// Default dialog action with a predictable hit target.
+fn primary<'a>(label: &'static str, action: Message) -> Ui<'a> {
+    button(title(label, 13))
+        .padding([7, 19])
+        .style(|t, s| capsule(t, s, true))
         .on_press(action)
-        .style(|_, status| button::Style {
-            background: Some(
-                if status == button::Status::Hovered {
-                    color!(0x373ea8)
-                } else {
-                    color!(0x484fc6)
-                }
-                .into(),
-            ),
-            text_color: Color::WHITE,
-            border: border::rounded(8),
-            ..Default::default()
-        })
         .into()
 }
-/// Controls for mutually exclusive presentation choices.
-fn choice(label: &'static str, active: bool, setting: OptionKey) -> Ui<'static> {
-    button(text(label).size(14))
-        .padding([7, 12])
-        .style(if active {
-            button::primary
-        } else {
-            button::subtle
-        })
+/// Secondary dialog action.
+fn secondary<'a>(label: &'static str, action: Message) -> Ui<'a> {
+    button(text(label).size(13))
+        .padding([7, 15])
+        .style(|t, s| capsule(t, s, false))
+        .on_press(action)
+        .into()
+}
+/// Mutually exclusive presentation choices.
+fn choice<'a>(label: &'static str, active: bool, setting: OptionKey) -> Ui<'a> {
+    button(text(label).size(13))
+        .padding([6, 13])
+        .style(move |t, s| capsule(t, s, active))
         .on_press(Message::Set(setting))
         .into()
 }
-/// Right-aligned return or cancellation action.
-fn back() -> Ui<'static> {
-    tool("Indietro", Message::Back)
+/// Cancel without submitting a draft.
+fn back<'a>() -> Ui<'a> {
+    secondary("Indietro", Message::Back)
 }
-/// Draws the shared frame and routes to the active page.
+/// A draggable region below the native traffic lights, never fake window buttons.
+fn drag_area<'a>(content: impl Into<Ui<'a>>) -> Ui<'a> {
+    mouse_area(container(content).width(Fill).center_y(44))
+        .on_press(Message::Drag)
+        .on_double_click(Message::Zoom)
+        .into()
+}
+/// Render the active page and reserve native titlebar space for secondary pages.
 pub(super) fn window(app: &App) -> Ui<'_> {
-    let body: Ui = match app.page {
-        Page::Connect => connect(app),
+    let body = match app.page {
+        Page::Connect => connections::page(app),
         Page::Files => files::browser(app),
         Page::View => preferences(app),
         Page::Action(action) => dialog(app, action),
@@ -118,7 +189,7 @@ pub(super) fn window(app: &App) -> Ui<'_> {
             let buttons = row![back(), primary("Salva la coda ed esci", Message::Exit)].spacing(8);
             container(
                 column![
-                    title("Trasferimenti in corso", 22),
+                    title("Trasferimenti in corso", 20),
                     text(description),
                     buttons
                 ]
@@ -130,236 +201,27 @@ pub(super) fn window(app: &App) -> Ui<'_> {
         }
     };
     let mut frame = column![];
+    if cfg!(target_os = "macos") && !matches!(app.page, Page::Connect | Page::Files) {
+        frame = frame.push(drag_area(space()));
+    }
+    frame = frame.push(container(body).width(Fill).height(Fill));
     if let Some(notice) = &app.notice {
         frame = frame.push(
             container(
                 row![
-                    text(notice).size(14).width(Fill),
+                    text(notice).size(13).width(Fill),
                     tool("Chiudi", Message::Dismiss)
                 ]
                 .align_y(Center),
             )
-            .padding([7, 16])
+            .padding([6, 14])
             .style(rail),
         );
     }
-    frame = frame.push(container(body).width(Fill).height(Fill));
     if app.page == Page::Files && !app.jobs.is_empty() {
         frame = frame.push(files::queue(app));
     }
     frame.into()
-}
-
-/// Labeled form fields with a shared input rhythm and explicit secret handling.
-fn field<'a>(label: &'static str, hint: &'static str, value: &'a str, kind: Field) -> Ui<'a> {
-    let mut input = text_input(hint, value)
-        .padding(10)
-        .size(15)
-        .style(|theme, status| {
-            let mut style = text_input::default(theme, status);
-            style.border.radius = 7.0.into();
-            style
-        })
-        .on_input(move |value| Message::Edit(kind, value))
-        .on_submit(Message::Connect);
-    if matches!(kind, Field::Address) {
-        input = input.id("address");
-    }
-    if matches!(kind, Field::Secret) {
-        input = input.secure(true);
-    }
-    column![text(label).size(13).style(muted), input]
-        .spacing(6)
-        .into()
-}
-/// Progressive disclosure: simple login up front, protocol-specific options behind one button.
-fn connect(app: &App) -> Ui<'_> {
-    let f = &app.form;
-    let p = &f.profile;
-    let s3 = p.protocol == Protocol::S3;
-    let mut head = row![logo(31), title("FileKong", 20), space().width(Fill)]
-        .spacing(10)
-        .align_y(Center);
-    if !app.tabs.is_empty() {
-        head = head.push(back());
-    }
-    head = head.push(tool("Vista", Message::Preferences));
-    let mut form = column![title("Nuova connessione", 25)]
-        .spacing(15)
-        .width(420);
-    let protocols = [
-        Protocol::Explicit,
-        Protocol::Implicit,
-        Protocol::Ftp,
-        Protocol::Sftp,
-        Protocol::Davs,
-        Protocol::Dav,
-        Protocol::S3,
-    ];
-    form = form.push(
-        column![
-            text("Protocollo").size(13).style(muted),
-            pick_list(protocols, Some(p.protocol), Message::Protocol)
-                .width(Fill)
-                .padding(10)
-                .text_size(15)
-        ]
-        .spacing(6),
-    );
-    form = form.push(
-        row![
-            container(field(
-                "Server",
-                "Indirizzo o URL del server",
-                &f.address,
-                Field::Address
-            ))
-            .width(Fill),
-            container(field("Porta", "21", &f.port, Field::Port)).width(88)
-        ]
-        .spacing(12),
-    );
-    form = form.push(field(
-        if s3 { "ID chiave di accesso" } else { "Utente" },
-        if matches!(
-            p.protocol,
-            Protocol::Explicit | Protocol::Implicit | Protocol::Ftp
-        ) {
-            "Vuoto per accesso anonimo"
-        } else {
-            "Nome utente"
-        },
-        &p.user,
-        Field::User,
-    ));
-    if s3 {
-        form = form.push(
-            row![
-                field("Bucket", "Nome bucket", &p.bucket, Field::Bucket),
-                field("Regione", "us-east-1", &p.region, Field::Region)
-            ]
-            .spacing(12),
-        );
-    }
-    form = form.push(field(
-        if p.protocol == Protocol::Sftp && p.key.is_some() {
-            "Passphrase"
-        } else if s3 {
-            "Chiave segreta"
-        } else {
-            "Password"
-        },
-        if p.protocol == Protocol::Sftp && p.key.is_none() {
-            "Vuoto per usare l’agente SSH"
-        } else {
-            ""
-        },
-        &f.secret,
-        Field::Secret,
-    ));
-    form = form.push(
-        row![
-            checkbox(f.remember)
-                .label("Salva nel portachiavi")
-                .text_size(14)
-                .on_toggle(Message::Remember),
-            space().width(Fill),
-            tool(
-                if f.advanced {
-                    "Meno opzioni"
-                } else {
-                    "Avanzate…"
-                },
-                Message::Advanced
-            )
-        ]
-        .align_y(Center),
-    );
-    if f.advanced {
-        form = form.push(field("Cartella iniziale", "/", &f.path, Field::Path));
-        if matches!(
-            p.protocol,
-            Protocol::Explicit | Protocol::Implicit | Protocol::Ftp
-        ) {
-            form = form.push(
-                checkbox(p.active)
-                    .label("FTP attivo")
-                    .on_toggle(Message::Active),
-            );
-        }
-        if matches!(
-            p.protocol,
-            Protocol::Explicit
-                | Protocol::Implicit
-                | Protocol::Sftp
-                | Protocol::Davs
-                | Protocol::S3
-        ) {
-            let ssh = p.protocol == Protocol::Sftp;
-            let file = if ssh { &p.key } else { &p.ca };
-            form = form.push(
-                row![
-                    tool(
-                        if ssh {
-                            "Scegli chiave SSH…"
-                        } else {
-                            "Aggiungi CA privata…"
-                        },
-                        Message::PickKey
-                    ),
-                    text(
-                        file.as_deref()
-                            .and_then(Path::file_name)
-                            .unwrap_or_default()
-                            .to_string_lossy()
-                            .into_owned()
-                    )
-                    .size(13)
-                ]
-                .align_y(Center),
-            );
-        }
-    }
-    if p.protocol.insecure() {
-        form = form.push(
-            checkbox(f.insecure)
-                .label("Accetto di inviare dati e password in chiaro")
-                .text_size(14)
-                .on_toggle(Message::Insecure),
-        );
-    }
-    if let Some(pin) = &f.pin {
-        form=form.push(text("Server SSH sconosciuto. Verifica questa impronta con chi lo gestisce prima di continuare.").size(14)).push(text(pin).size(13)).push(primary("Conferma impronta e connetti",Message::Trust));
-    } else if f.busy || app.loading {
-        form = form.push(
-            text(if f.busy {
-                "Connessione in corso…"
-            } else {
-                "Apertura archivio…"
-            })
-            .style(muted),
-        );
-    } else {
-        form = form.push(row![
-            space().width(Fill),
-            primary("Connetti", Message::Connect)
-        ]);
-    }
-    let mut layout = row![];
-    if !app.library.profiles.is_empty() {
-        layout = layout.push(files::sidebar(app));
-    }
-    layout = layout.push(
-        scrollable(container(form).center_x(Fill).padding([34, 20]))
-            .height(Fill)
-            .width(Fill),
-    );
-    column![
-        container(head).padding([14, 22]),
-        rule::horizontal(1),
-        layout.height(Fill)
-    ]
-    .into()
 }
 
 /// Keeps appearance controls out of the everyday toolbar.
@@ -367,12 +229,12 @@ fn preferences(app: &App) -> Ui<'_> {
     let s = &app.settings;
     let mut options = column![
         row![
-            title("Vista e trasferimenti", 23),
+            title("Vista e trasferimenti", 21),
             space().width(Fill),
             back()
         ]
         .align_y(Center),
-        title("Tema", 15),
+        title("Tema", 14),
         row![
             choice(
                 "Sistema",
@@ -391,7 +253,7 @@ fn preferences(app: &App) -> Ui<'_> {
             )
         ]
         .spacing(6),
-        title("Spazio di lavoro", 15),
+        title("Spazio di lavoro", 14),
         row![
             choice(
                 "Solo server",
@@ -411,15 +273,16 @@ fn preferences(app: &App) -> Ui<'_> {
         ]
         .spacing(6)
     ]
-    .spacing(15)
-    .width(480);
+    .spacing(14)
+    .width(460);
     if s.panel == Panel::Split {
         options = options.push(
             row![
-                text("Pannello locale").size(14),
+                text("Pannello locale").size(13),
                 iced::widget::slider(25..=75, s.split, |v| Message::Set(OptionKey::Split(v))),
-                text(format!("{}%", s.split)).size(14)
+                text(format!("{}%", s.split)).size(13)
             ]
+            .align_y(Center)
             .spacing(12),
         );
     }
@@ -433,30 +296,38 @@ fn preferences(app: &App) -> Ui<'_> {
     ] {
         options = options.push(
             checkbox(value)
+                .size(15)
+                .style(check)
                 .label(label)
-                .text_size(15)
+                .text_size(14)
                 .on_toggle(move |_| Message::Set(key)),
         );
     }
     options = options.push(rule::horizontal(1)).push(
         row![
-            text("Trasferimenti simultanei per server").width(Fill),
+            text("Trasferimenti simultanei per server")
+                .size(14)
+                .width(Fill),
             pick_list(
                 [1, 2, 3, 4, 5, 6, 7, 8],
                 Some(s.parallel),
                 |v| Message::Set(OptionKey::Parallel(v))
             )
+            .style(popup)
+            .text_size(13)
         ]
         .align_y(Center),
     );
     options = options.push(
         row![
-            text("KiB/s per file (0 = illimitati)").width(Fill),
+            text("KiB/s per file (0 = illimitati)").size(14).width(Fill),
             pick_list(
                 [0, 128, 512, 1024, 4096, 8192, 16384],
                 Some(s.bandwidth),
                 |v| Message::Set(OptionKey::Limit(v))
             )
+            .style(popup)
+            .text_size(13)
         ]
         .align_y(Center),
     );
@@ -465,10 +336,10 @@ fn preferences(app: &App) -> Ui<'_> {
         space().width(Fill),
         primary("Fine", Message::Back)
     ]);
-    scrollable(container(options).center_x(Fill).padding(30)).into()
+    scrollable(container(options).center_x(Fill).padding(24)).into()
 }
 
-/// Destructive commands always name the target and require a second action.
+/// Destructive commands name the target and require a second action.
 fn dialog(app: &App, action: Action) -> Ui<'_> {
     let (caption, ok) = match action {
         Action::Folder => ("Nuova cartella", "Crea"),
@@ -476,13 +347,16 @@ fn dialog(app: &App, action: Action) -> Ui<'_> {
         Action::Delete => ("Elimina dal server?", "Elimina"),
         Action::Path => ("Vai alla cartella", "Apri"),
     };
-    let mut content = column![title(caption, 22)].spacing(18).width(440);
+    let mut content = column![title(caption, 20)].spacing(16).width(420);
     if action == Action::Delete {
         if let Some(entry) = app.pane(Side::Remote).and_then(Pane::one) {
-            content = content.push(text(format!(
-                "«{}» verrà rimosso dal server. Questa operazione non può essere annullata.",
-                entry.name
-            )));
+            content = content.push(
+                text(format!(
+                    "«{}» verrà rimosso dal server. Questa operazione non può essere annullata.",
+                    entry.name
+                ))
+                .size(14),
+            );
         }
     } else {
         content = content.push(
@@ -490,19 +364,34 @@ fn dialog(app: &App, action: Action) -> Ui<'_> {
                 .id("action")
                 .on_input(|s| Message::Edit(Field::Value, s))
                 .on_submit(Message::Confirm)
-                .padding(10),
+                .padding(8)
+                .size(14)
+                .style(input_style),
         );
     }
     let confirm: Ui = if action == Action::Delete {
         button(ok)
             .on_press(Message::Confirm)
-            .style(button::danger)
-            .padding(10)
+            .style(|t: &Theme, s| button::Style {
+                background: Some(t.palette().danger.into()),
+                ..capsule(t, s, true)
+            })
+            .padding([7, 16])
             .into()
     } else {
         primary(ok, Message::Confirm)
     };
-    container(content.push(row![back(), space().width(Fill), confirm].align_y(Center)))
-        .center(Fill)
-        .into()
+    container(
+        content.push(
+            row![
+                space().width(Fill),
+                secondary("Annulla", Message::Back),
+                confirm
+            ]
+            .spacing(8)
+            .align_y(Center),
+        ),
+    )
+    .center(Fill)
+    .into()
 }

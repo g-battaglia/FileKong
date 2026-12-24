@@ -17,52 +17,7 @@ fn bytes(n: u64) -> String {
     }
     format!("{value:.1} PB")
 }
-/// Server selection never opens a socket before confirmation.
-pub(super) fn sidebar(app: &App) -> Ui<'_> {
-    let mut list = column![
-        tool("+  Nuova connessione", Message::Form(None)),
-        space().height(8),
-        title("Server", 14)
-    ]
-    .spacing(7);
-    for (i, profile) in app.library.profiles.iter().enumerate() {
-        list = list.push(
-            button(
-                column![
-                    text(&profile.host).size(15),
-                    text(profile.protocol.to_string()).size(12).style(muted)
-                ]
-                .spacing(4),
-            )
-            .width(Fill)
-            .padding(9)
-            .style(quiet)
-            .on_press(Message::Form(Some(i))),
-        );
-    }
-    if !app.library.bookmarks.is_empty() {
-        list = list.push(title("Preferiti", 14));
-    }
-    for (i, b) in app.library.bookmarks.iter().enumerate() {
-        let host = app
-            .library
-            .profiles
-            .iter()
-            .find(|p| p.id() == b.server)
-            .map(|p| p.host.as_str())
-            .unwrap_or_default();
-        list = list.push(tool(
-            format!("{host}  {}", b.path.as_str()),
-            Message::Favorite(i),
-        ));
-    }
-    container(scrollable(list).height(Fill))
-        .style(rail)
-        .padding(14)
-        .width(204)
-        .height(Fill)
-        .into()
-}
+
 /// Provides a dedicated folder-up action without populating the list with `..`.
 fn parent(pane: &Pane, side: Side) -> String {
     if side == Side::Local {
@@ -81,14 +36,16 @@ fn parent(pane: &Pane, side: Side) -> String {
 /// The toolbar prioritizes transfer direction and hides advanced controls at small sizes.
 pub(super) fn browser(app: &App) -> Ui<'_> {
     let Some(tab) = app.tabs.get(app.active) else {
-        return super::connect(app);
+        return connections::page(app);
     };
     let p = &tab.access.profile;
     let split = app.settings.panel == Panel::Split;
-    let sidebar_open = app.settings.sidebar && app.size.width >= 940.;
+    let sidebar_open = app.settings.sidebar && (!split || app.size.width >= 920.);
+    let native_inset = if cfg!(target_os = "macos") { 72 } else { 0 };
     let mut toolbar = row![
+        space().width(native_inset),
         tool("☰", Message::Set(OptionKey::Sidebar)),
-        title(&p.host, 17).width(Fill).wrapping(Wrapping::None)
+        drag_area(container(title(&p.host, 15).width(Fill).wrapping(Wrapping::None)).clip(true))
     ]
     .align_y(Center)
     .spacing(5);
@@ -110,7 +67,7 @@ pub(super) fn browser(app: &App) -> Ui<'_> {
         toolbar = toolbar.push(tool("Scarica", Message::Copy(Direction::Download)));
     }
     toolbar = toolbar.push(primary("Carica", Message::Copy(Direction::Upload)));
-    let mut frame = column![container(toolbar).padding([11, 14]), rule::horizontal(1)];
+    let mut frame = column![container(toolbar).padding([3, 12]), rule::horizontal(1)];
     if app.tabs.len() > 1 {
         let mut tabs = row![].spacing(5);
         for (i, tab) in app.tabs.iter().enumerate() {
@@ -129,9 +86,14 @@ pub(super) fn browser(app: &App) -> Ui<'_> {
     }
     let mut body = row![];
     if sidebar_open {
-        body = body.push(sidebar(app)).push(rule::vertical(1));
+        body = body.push(connections::sidebar(app, false));
     }
-    let available = app.size.width - if sidebar_open { 205. } else { 0. };
+    let available = app.size.width
+        - if sidebar_open {
+            SIDEBAR as f32 + 16.
+        } else {
+            0.
+        };
     let ratio = if split {
         app.settings.split.clamp(32, 68)
     } else {
@@ -246,6 +208,7 @@ fn table(app: &App, side: Side, width: f32) -> Ui<'_> {
         Message::Navigate(side, Navigation::Reload, String::new()),
     ));
     let filter = text_input("Cerca qui", &p.query)
+        .style(input_style)
         .id(if local { "local-search" } else { "search" })
         .size(14)
         .padding(7)
@@ -327,9 +290,9 @@ fn table(app: &App, side: Side, width: f32) -> Ui<'_> {
                     container::Style {
                         border: border::rounded(6),
                         ..container::background(if theme.extended_palette().is_dark {
-                            color!(0x353e68)
+                            color!(0x254c78)
                         } else {
-                            color!(0xe9ecff)
+                            color!(0xdbeaff)
                         })
                     }
                 } else {

@@ -25,10 +25,104 @@ pub(crate) struct Bookmark {
 pub(crate) struct Library {
     /// Successfully connected endpoints.
     pub profiles: Vec<Profile>,
+    /// Ordered recent endpoint IDs; `None` denotes a pre-history snapshot.
+    recent: Option<Vec<String>>,
+    /// Pinned endpoints are independent of both recency and folder bookmarks.
+    pinned: Vec<String>,
+    /// Last successful connection time in Unix seconds, absent for legacy profiles.
+    last_used: std::collections::BTreeMap<String, i64>,
     /// User-pinned folders.
     pub bookmarks: Vec<Bookmark>,
     /// Unfinished work without replace authorization.
     pub pending: Vec<Job>,
+}
+
+/// Sidebar grouping. Every endpoint appears in exactly one group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Group {
+    /// Explicitly pinned server, independent of connection history.
+    Pinned,
+    /// Recently authenticated server.
+    Recent,
+    /// Older sessions, or profiles left after clearing the recent list.
+    Saved,
+}
+
+impl Library {
+    /// Display the last eight distinct successes, keeping older profiles available.
+    const RECENT_LIMIT: usize = 8;
+
+    /// Older snapshots already stored profiles in reverse connection order.
+    fn migrate_history(&mut self) {
+        if self.recent.is_none() {
+            self.recent = Some(
+                self.profiles
+                    .iter()
+                    .take(Self::RECENT_LIMIT)
+                    .map(Profile::id)
+                    .collect(),
+            );
+        }
+    }
+
+    /// Updates a profile in place; only successful listings should advance recency.
+    pub fn connected(&mut self, profile: Profile, now: i64) {
+        self.migrate_history();
+        let id = profile.id();
+        self.profiles.retain(|p| p.id() != id);
+        self.profiles.insert(0, profile);
+        let recent = self.recent.get_or_insert_default();
+        recent.retain(|other| other != &id);
+        recent.insert(0, id.clone());
+        recent.truncate(Self::RECENT_LIMIT);
+        self.last_used.insert(id, now);
+    }
+
+    /// Chooses the highest priority group without duplicating rows.
+    pub fn group(&self, profile: &Profile) -> Group {
+        let id = profile.id();
+        if self.pinned.contains(&id) {
+            Group::Pinned
+        } else if self.recent.as_ref().is_some_and(|ids| ids.contains(&id)) {
+            Group::Recent
+        } else {
+            Group::Saved
+        }
+    }
+
+    /// Formats only known timestamps; legacy records are not assigned a fake date.
+    pub fn last_connection(&self, profile: &Profile) -> Option<String> {
+        let then = chrono::DateTime::from_timestamp(*self.last_used.get(&profile.id())?, 0)?
+            .with_timezone(&chrono::Local);
+        let today = chrono::Local::now().date_naive();
+        let format = match (today - then.date_naive()).num_days() {
+            0 => "Oggi alle %H:%M",
+            1 => "Ieri alle %H:%M",
+            _ => "%d/%m/%Y alle %H:%M",
+        };
+        Some(then.format(format).to_string())
+    }
+
+    /// Saves an endpoint without sending credentials or changing the list of recent logins.
+    pub fn toggle_pin(&mut self, profile: Profile) {
+        self.migrate_history();
+        let id = profile.id();
+        if let Some(index) = self.pinned.iter().position(|key| *key == id) {
+            self.pinned.remove(index);
+        } else {
+            self.pinned.push(id.clone());
+            if !self.profiles.iter().any(|p| p.id() == id) {
+                self.profiles.push(profile);
+            }
+        }
+    }
+
+    /// Clearing history must not forget SSH trust decisions or saved profiles.
+    pub fn clear_history(&mut self) {
+        self.recent = Some(Vec::new());
+        self.last_used.clear();
+        self.profiles.sort_by_cached_key(|p| p.host.to_lowercase());
+    }
 }
 
 /// Which optional panel is currently visible.
@@ -139,7 +233,8 @@ impl Store {
             .db()?
             .query_row("SELECT snapshot FROM library WHERE id=1", [], |r| r.get(0))
             .optional()?;
-        let library = toml::from_str(saved.as_deref().unwrap_or_default())?;
+        let mut library: Library = toml::from_str(saved.as_deref().unwrap_or_default())?;
+        library.migrate_history();
         let mut settings: Settings = match fs::read_to_string(self.root.join("view.toml")) {
             Ok(data) => toml::from_str(&data)?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Settings::default(),
@@ -192,6 +287,53 @@ pub(crate) fn remember(id: &str, secret: &str) -> Result<(), String> {
 mod tests {
     use super::*;
     #[test]
+    /// Successful connections survive restart, move to the top and retain their own trust pins.
+    fn history_and_favorites() -> StorageResult<()> {
+        let temp = tempfile::tempdir()?;
+        let store = Store {
+            root: temp.path().into(),
+            written: Arc::default(),
+        };
+        let mut library = Library::default();
+        let first = Profile {
+            host: "nas.local".into(),
+            user: "one".into(),
+            fingerprint: Some("verified".into()),
+            ..Default::default()
+        };
+        let second = Profile {
+            user: "two".into(),
+            ..first.clone()
+        };
+        library.connected(first.clone(), 1);
+        library.connected(second.clone(), 2);
+        library.connected(first.clone(), 3);
+        library.toggle_pin(second.clone());
+        store.save(1, &library, &Settings::default())?;
+        let mut loaded = store.load()?.0;
+        assert_eq!(loaded.profiles, [first.clone(), second.clone()]);
+        assert_eq!(loaded.group(&first), Group::Recent);
+        assert_eq!(loaded.group(&second), Group::Pinned);
+        loaded.clear_history();
+        store.save(2, &loaded, &Settings::default())?;
+        let cleared = store.load()?.0;
+        assert_eq!(cleared.group(&first), Group::Saved);
+        assert_eq!(cleared.group(&second), Group::Pinned);
+        assert!(cleared.last_connection(&first).is_none());
+        assert_eq!(cleared.profiles[0].fingerprint, first.fingerprint);
+        Ok(())
+    }
+
+    #[test]
+    /// An old installation restores its recent servers even before a new login.
+    fn legacy_profiles() -> StorageResult<()> {
+        let mut library: Library = toml::from_str("[[profiles]]\nhost='existing.local'\n")?;
+        library.migrate_history();
+        assert_eq!(library.group(&library.profiles[0]), Group::Recent);
+        Ok(())
+    }
+
+    #[test]
     /// Resetting the view or receiving a delayed save cannot erase the library.
     fn recovery() -> StorageResult<()> {
         let temp = tempfile::tempdir()?;
@@ -212,7 +354,7 @@ mod tests {
             directory: false,
             size: Some(0),
         });
-        library.profiles.push(p);
+        library.connected(p, 12345);
         store.save(2, &library, &Settings::default())?;
         store.save(1, &Library::default(), &Settings::default())?;
         assert_eq!(store.load()?.0, library);

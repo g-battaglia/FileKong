@@ -22,6 +22,9 @@ impl App {
     }
     /// Serializes an immutable snapshot, never a password or a live overwrite decision.
     fn save(&mut self, exit: bool) -> Task<Message> {
+        if self.loading {
+            return Task::none();
+        }
         let Some(store) = self.store.clone() else {
             return if exit { iced::exit() } else { Task::none() };
         };
@@ -62,6 +65,7 @@ impl App {
         let token = self.token();
         let id = profile.id();
         self.form = Form {
+            selected: index.map(|_| id.clone()),
             port: profile.port.to_string(),
             address: profile.host.clone(),
             path: profile.folder.as_str().into(),
@@ -126,32 +130,23 @@ impl App {
             Field::Value => self.value = value,
         }
     }
-    /// Starts login and listing together; a login is not considered usable until both succeed.
-    fn connect(&mut self) -> Task<Message> {
-        if self.form.busy || self.loading {
-            return Task::none();
-        }
+    /// Validates a settings-only snapshot, without opening a network connection.
+    fn draft(&self) -> Result<Profile, Error> {
         let mut profile = self.form.profile.clone();
-        let Ok(port) = self.form.port.parse::<u16>() else {
-            return self.warn("Porta non valida");
-        };
+        let port = self
+            .form
+            .port
+            .parse::<u16>()
+            .map_err(|_| Error::Invalid("Porta non valida"))?;
         profile.port = port;
         let address = if self.form.address.parse::<std::net::Ipv6Addr>().is_ok() {
             format!("[{}]", self.form.address)
         } else {
             self.form.address.clone()
         };
-        if let Err(e) = profile.address(&address) {
-            return self.warn(e);
-        }
-        if profile.protocol.insecure() && !self.form.insecure {
-            return self.warn("Conferma l’invio in chiaro o seleziona un protocollo cifrato.");
-        }
+        profile.address(&address)?;
         if !address.contains("://") {
-            match RemotePath::try_from(self.form.path.clone()) {
-                Ok(path) => profile.folder = path,
-                Err(e) => return self.warn(e),
-            }
+            profile.folder = RemotePath::try_from(self.form.path.clone())?;
         }
         // Re-entering a previously saved host must not bypass its SSH pin.
         if profile.protocol == Protocol::Sftp
@@ -167,6 +162,20 @@ impl App {
                 .and_then(|saved| saved.fingerprint.clone())
         {
             profile.fingerprint = Some(pin);
+        }
+        Ok(profile)
+    }
+    /// Only explicit submission can initiate login. Return never accepts a host key.
+    fn connect(&mut self) -> Task<Message> {
+        if self.form.busy || self.loading || self.form.pin.is_some() {
+            return Task::none();
+        }
+        let profile = match self.draft() {
+            Ok(p) => p,
+            Err(e) => return self.warn(e),
+        };
+        if profile.protocol.insecure() && !self.form.insecure {
+            return self.warn("Conferma l’invio in chiaro o seleziona un protocollo cifrato.");
         }
         let token = self.token();
         self.form.profile = profile.clone();
@@ -226,8 +235,8 @@ impl App {
         } else {
             Task::none()
         };
-        self.library.profiles.retain(|p| p.id() != id);
-        self.library.profiles.insert(0, profile.clone());
+        self.library
+            .connected(profile.clone(), chrono::Utc::now().timestamp());
         let mut pane = Pane::default();
         pane.commit(profile.folder.as_str().into(), Navigation::Open, entries);
         self.tabs.push(Tab {
@@ -274,6 +283,31 @@ impl App {
             Message::SystemTheme(mode) => self.system_theme = mode,
             Message::Dismiss => self.notice = None,
             Message::Form(index) => return self.form(index),
+            Message::Drag => return window::latest().and_then(window::drag),
+            Message::Zoom => return window::latest().and_then(window::toggle_maximize),
+            Message::PinServer if !self.loading && !self.form.busy => {
+                let profile = match self.draft() {
+                    Ok(p) => p,
+                    Err(e) => return self.warn(e),
+                };
+                self.form.selected = Some(profile.id());
+                self.library.toggle_pin(profile);
+                return self.save(false);
+            }
+            Message::PinServer => {}
+            Message::ClearHistory => {
+                self.library.clear_history();
+                return self.save(false);
+            }
+            Message::CopyPin => {
+                if let Some(pin) = self.form.pin.clone() {
+                    return iced::clipboard::write(pin);
+                }
+            }
+            Message::Reject => {
+                self.form.pin = None;
+                self.form.profile.fingerprint = None;
+            }
             Message::Edit(field, value) => self.edit(field, value),
             Message::Protocol(p) => {
                 if !self.form.busy {
@@ -324,6 +358,9 @@ impl App {
             }
             Message::Connected(token, access, result) => {
                 return self.connected(token, access, result);
+            }
+            Message::Back if self.page == Page::Connect && self.form.pin.is_some() => {
+                self.form.pin = None;
             }
             Message::Back => {
                 self.tools = tools::Tools::default();

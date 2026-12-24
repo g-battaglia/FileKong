@@ -19,8 +19,15 @@ fn main() -> iced::Result {
         .subscription(App::subscriptions)
         .theme(App::theme)
         .window(window::Settings {
-            size: iced::Size::new(1080.0, 720.0),
-            min_size: Some(iced::Size::new(680.0, 480.0)),
+            size: iced::Size::new(960.0, 624.0),
+            min_size: Some(iced::Size::new(740.0, 500.0)),
+            position: window::Position::Centered,
+            #[cfg(target_os = "macos")]
+            platform_specific: window::settings::PlatformSpecific {
+                titlebar_transparent: true,
+                title_hidden: true,
+                fullsize_content_view: true,
+            },
             exit_on_close_request: false,
             ..Default::default()
         })
@@ -40,6 +47,8 @@ struct Tab {
 /// Editable form, independent from any authenticated session.
 #[derive(Default)]
 struct Form {
+    /// Sidebar selection, independent of unsaved changes to the form.
+    selected: Option<String>,
     /// Connection parameters excluding password.
     profile: Profile,
     /// Raw address before parsing and validating.
@@ -189,6 +198,18 @@ enum Message {
     Key(u64, Option<PathBuf>),
     /// Load an existing profile or a clean form.
     Form(Option<usize>),
+    /// Save or unpin a server separately from folder bookmarks.
+    PinServer,
+    /// Clear last-used metadata, not saved profiles or SSH trust.
+    ClearHistory,
+    /// Copy the challenge for out-of-band verification.
+    CopyPin,
+    /// Reject a first-contact challenge without forgetting the connection form.
+    Reject,
+    /// Drag the native window from the unified toolbar.
+    Drag,
+    /// Toggle the zoom state from the title area.
+    Zoom,
     /// Populate a blank password only for its original profile.
     Password(u64, Option<String>),
     /// Submit the connection form.
@@ -357,7 +378,7 @@ impl App {
                 notice: None,
                 value: String::new(),
                 tools: Default::default(),
-                size: iced::Size::new(1080.0, 720.0),
+                size: iced::Size::new(960.0, 624.0),
             },
             Task::batch([load, iced::system::theme().map(Message::SystemTheme)]),
         )
@@ -372,9 +393,9 @@ impl App {
         };
         let palette = if dark {
             Palette {
-                background: color!(0x191e2a),
-                text: color!(0xf0f3ff),
-                primary: color!(0x939cf6),
+                background: color!(0x232325),
+                text: color!(0xf5f5f7),
+                primary: color!(0x409cff),
                 success: color!(0x67d8b8),
                 ..Palette::DARK
             }
@@ -382,7 +403,7 @@ impl App {
             Palette {
                 background: color!(0xffffff),
                 text: color!(0x18243c),
-                primary: color!(0x484fc6),
+                primary: color!(0x006ee6),
                 success: color!(0x087960),
                 ..Palette::LIGHT
             }
