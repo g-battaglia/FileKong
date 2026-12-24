@@ -13,7 +13,7 @@ A native desktop file transfer client for **macOS and Linux**, built with Rust a
 3. Select **Connetti**. On first SSH contact, compare the displayed fingerprint with one obtained independently from the server administrator. Do not accept a mismatch.
 4. In the sidebar, click a disclosure arrow to expand a remote folder without leaving the current directory. Click the folder name to open it. **Inizio** returns to the initial folder. The bookmark button adds the current folder to this server’s favorites.
 5. Right-click empty space and choose **Nuova cartella…** or press **⇧⌘N** on macOS (**Ctrl+Shift+N** on Linux). Right-click a sidebar folder to create inside it directly. S3 prefixes appear when you upload an object, not as empty folders.
-6. Select a file and choose **Scarica** to download, or **Carica** to upload. The split-pane icon (**Affianca**) puts a local folder alongside the server. **Azioni** (•••) offers previews, recursive search and folder comparison.
+6. Select a file and choose **Scarica** to download, or **Carica** to upload. The split-pane icon (**Affianca**) puts a local folder alongside the server. **Azioni** (•••) opens a menu with the commands for the current selection, recursive search (**⇧⌘F**, or **Ctrl+Shift+F** on Linux) and folder comparison.
 
 ![Connection editor in dark mode with pinned and recent servers](docs/images/connections.png)
 
