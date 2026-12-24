@@ -1,0 +1,25 @@
+[package]
+name = "filekong-providers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+filekong-core.workspace = true
+tokio.workspace = true
+url.workspace = true
+suppaftp = { version = "13.1", features = ["tokio-rustls-aws-lc-rs", "deprecated"] }
+rustls = "0.23"
+rustls-native-certs = "0.8"
+rustls-pemfile = "2"
+russh = { version = "0.67", default-features = false, features = ["aws-lc-rs", "key-rsa", "key-ecdsa", "key-encryption", "cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh"] }
+russh-sftp = "4"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream"] }
+roxmltree = "0.21"
+percent-encoding = "2"
+httpdate = "1"
+object_store = { version = "0.14", default-features = false, features = ["aws"] }
+futures-util = "0.3"
+tokio-util = { version = "0.7", features = ["io"] }
+tempfile.workspace = true
+uuid = { version = "1", features = ["v4"] }
