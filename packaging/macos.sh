@@ -2,7 +2,7 @@
 # Build a local, unnotarized application. No Developer ID or publishing step.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-command -v magick >/dev/null || { echo 'ImageMagick is required for the application icon.' >&2; exit 1; }
+command -v resvg >/dev/null || { echo 'resvg is required for the application icon.' >&2; exit 1; }
 # Use the native Metal-backed renderer in the distributed app. Retain the
 # software renderer as a separate, reproducible Cargo build for diagnostics.
 cargo build --locked --release -p filekong --no-default-features --features gpu --target-dir target/gpu
@@ -13,11 +13,13 @@ trap 'rm -rf "$stage"' EXIT
 app="$stage/image/FileKong.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$stage/FileKong.iconset"
 install -m 755 target/gpu/release/filekong "$app/Contents/MacOS/FileKong"
+# The mark is full-bleed inside the app; macOS expects a margin around the tile.
+sed 's/viewBox="0 0 100 100"/viewBox="-12.14 -12.14 124.28 124.28"/' apps/filekong/assets/kong.svg > "$stage/icon.svg"
 for points in 16 32 128 256 512; do
     for scale in 1 2; do
         suffix=''; if [ "$scale" = '2' ]; then suffix='@2x'; fi
         pixels=$((points * scale))
-        magick -background none -density 1200 apps/filekong/assets/kong.svg -resize "${pixels}x${pixels}" "PNG32:$stage/FileKong.iconset/icon_${points}x${points}${suffix}.png"
+        resvg --width "$pixels" --height "$pixels" "$stage/icon.svg" "$stage/FileKong.iconset/icon_${points}x${points}${suffix}.png"
     done
 done
 iconutil -c icns "$stage/FileKong.iconset" -o "$app/Contents/Resources/FileKong.icns"
