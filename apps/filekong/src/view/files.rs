@@ -120,7 +120,7 @@ pub(super) fn browser(app: &App) -> Ui<'_> {
         .iter()
         .any(|b| b.server == p.id() && b.path.as_str() == tab.pane.path);
     let mut bottom = row![
-        tool("Azioni…", Message::Tools(None)),
+        tool("Azioni…", Message::Tools),
         tool("Nuova cartella", Message::Action(Action::Folder)),
         tool(
             if pinned {
@@ -134,9 +134,13 @@ pub(super) fn browser(app: &App) -> Ui<'_> {
     .spacing(4)
     .align_y(Center);
     if tab.pane.one().is_some() {
-        bottom = bottom
-            .push(tool("Rinomina", Message::Action(Action::Rename)))
-            .push(tool("Elimina", Message::Action(Action::Delete)));
+        bottom = bottom.push(tool("Rinomina", Message::Action(Action::Rename)));
+    }
+    if !tab.pane.selected.is_empty() {
+        bottom = bottom.push(tool(
+            "Elimina…",
+            Message::Action(Action::Delete(Side::Remote)),
+        ));
     }
     bottom = bottom
         .push(space().width(Fill))
@@ -294,15 +298,17 @@ fn table(app: &App, side: Side, width: f32) -> Ui<'_> {
                     container::Style::default()
                 }
             });
+        // Control-click is a secondary click on macOS, not a keyboard selection.
+        let press = if cfg!(target_os = "macos") && app.modifiers.control() {
+            Message::Context(side, index)
+        } else {
+            Message::Select(side, index)
+        };
         rows = rows.push(
             mouse_area(line)
-                .on_press(Message::Select(side, index))
+                .on_press(press)
                 .on_double_click(Message::Open(side, index))
-                .on_right_press(if local {
-                    Message::Select(side, index)
-                } else {
-                    Message::Tools(Some(index))
-                }),
+                .on_right_press(Message::Context(side, index)),
         );
     }
     rows = rows.push(space().height((p.rows.len() - range.end) as f32 * height));

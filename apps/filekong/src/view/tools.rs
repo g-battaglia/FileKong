@@ -18,9 +18,9 @@ pub(super) fn page(app: &App) -> Ui<'_> {
             if let Some(entry) = pane.one() {
                 content = content.push(title(&entry.name, 17));
                 let mut actions = row![
-                    tool("Copia percorso", Message::Clipboard),
+                    tool("Copia percorso", Message::Clipboard(Side::Remote)),
                     tool("Rinomina", Message::Action(Action::Rename)),
-                    tool("Elimina", Message::Action(Action::Delete))
+                    tool("Elimina", Message::Action(Action::Delete(Side::Remote)))
                 ]
                 .spacing(6);
                 if !entry.directory && !entry.link {

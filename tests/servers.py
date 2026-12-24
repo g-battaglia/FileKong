@@ -95,6 +95,18 @@ async def run(root):
         child = await asyncio.create_subprocess_exec('cargo','test','--quiet','-p','filekong-providers',
                 '--test','roundtrip','--','--ignored','--nocapture',env=env)
         status = await child.wait()
+        if status == 0:
+            # Only this disposable chroot is touched by the desktop deletion test.
+            review = files / 'review'
+            review.mkdir()
+            for name in ('a.txt', 'b.txt', 'keep.txt'):
+                (review / name).write_text(name)
+            child = await asyncio.create_subprocess_exec(
+                'cargo', 'test', '--locked', '-p', 'filekong', 'sftp_reviewed_batch',
+                '--', '--ignored', env=env)
+            status = await child.wait()
+            if status == 0:
+                assert list(review.iterdir()) == [review / 'keep.txt']
         for endpoint in [web, *secure]:
             endpoint.stop()
         raise SystemExit(status)

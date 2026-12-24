@@ -7,6 +7,7 @@ use tokio::sync::watch;
 
 mod jobs;
 mod navigation;
+pub(crate) mod removal;
 pub(crate) mod tools;
 
 impl App {
@@ -257,6 +258,17 @@ impl App {
     }
     /// Main dispatch. Asynchronous callbacks carry request identifiers to avoid stale writes.
     pub(super) fn update(&mut self, message: Message) -> Task<Message> {
+        // Pointer motion updates the next anchor, not an already open menu.
+        if !matches!(
+            message,
+            Message::Event(_)
+                | Message::Tick
+                | Message::Saved(_)
+                | Message::SystemTheme(_)
+                | Message::Projected(..)
+        ) {
+            self.menu = None;
+        }
         match message {
             Message::Loaded(result) => {
                 self.loading = false;
@@ -363,6 +375,7 @@ impl App {
                 self.form.pin = None;
             }
             Message::Back => {
+                self.removal = None;
                 self.tools = tools::Tools::default();
                 self.notice = None;
                 self.form.busy = false;
@@ -429,6 +442,21 @@ impl App {
                     pane.offset = offset;
                 }
             }
+            Message::Context(side, index) => {
+                if self.page != Page::Files {
+                    return Task::none();
+                }
+                if let Some(pane) = self.pane_mut(side)
+                    && index < pane.entries.len()
+                {
+                    if !pane.selected.contains(&index) {
+                        pane.select(index, false, false);
+                    }
+                    self.focus = side;
+                    self.menu = Some((side, self.pointer));
+                }
+            }
+            Message::CloseMenu => {}
             Message::Select(side, index) => {
                 self.focus = side;
                 let modifiers = self.modifiers;
@@ -439,12 +467,7 @@ impl App {
                 }
             }
             Message::Open(side, index) => return self.open(side, index),
-            Message::Tools(index) => {
-                if let Some(index) = index
-                    && let Some(pane) = self.pane_mut(Side::Remote)
-                {
-                    pane.select(index, false, false);
-                }
+            Message::Tools => {
                 self.page = Page::Tools;
                 self.tools = tools::Tools::default();
                 self.value.clear();
@@ -457,16 +480,29 @@ impl App {
                 }
             }
             Message::Apply(direction) => return self.apply_plan(direction),
-            Message::Clipboard => {
-                if let Some(pane) = self.pane(Side::Remote)
-                    && let Some(entry) = pane.one()
-                    && let Ok(path) =
-                        RemotePath::try_from(pane.path.clone()).and_then(|p| p.child(&entry.name))
-                {
-                    self.page = Page::Files;
-                    return iced::clipboard::write(path.as_str().to_owned());
+            Message::Clipboard(side) => {
+                if let Some(pane) = self.pane(side) {
+                    let paths = pane
+                        .selected
+                        .iter()
+                        .filter_map(|index| pane.entries.get(*index))
+                        .map(|e| {
+                            PathBuf::from(&pane.path)
+                                .join(&e.name)
+                                .display()
+                                .to_string()
+                        })
+                        .collect::<Vec<_>>();
+                    if !paths.is_empty() {
+                        self.page = Page::Files;
+                        return iced::clipboard::write(paths.join("\n"));
+                    }
                 }
             }
+            Message::Removed(side, id, folder, result) => {
+                return self.removed(side, id, folder, result);
+            }
+            Message::Action(Action::Delete(side)) => return self.request_removal(side),
             Message::Action(action) => {
                 if let Some(tab) = self.tabs.get(self.active) {
                     self.value = match action {

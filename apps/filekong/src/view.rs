@@ -14,6 +14,7 @@ use iced::{
 use std::path::Path;
 
 mod connections;
+mod context;
 mod files;
 mod tools;
 
@@ -221,7 +222,7 @@ pub(super) fn window(app: &App) -> Ui<'_> {
     if app.page == Page::Files && !app.jobs.is_empty() {
         frame = frame.push(files::queue(app));
     }
-    frame.into()
+    context::overlay(app, frame.into())
 }
 
 /// Keeps appearance controls out of the everyday toolbar.
@@ -344,20 +345,50 @@ fn dialog(app: &App, action: Action) -> Ui<'_> {
     let (caption, ok) = match action {
         Action::Folder => ("Nuova cartella", "Crea"),
         Action::Rename => ("Rinomina", "Rinomina"),
-        Action::Delete => ("Elimina dal server?", "Elimina"),
+        Action::Delete(Side::Remote) => ("Elimina dal server?", "Elimina"),
+        Action::Delete(Side::Local) => ("Sposta nel Cestino?", "Sposta nel Cestino"),
         Action::Path => ("Vai alla cartella", "Apri"),
     };
     let mut content = column![title(caption, 20)].spacing(16).width(420);
-    if action == Action::Delete {
-        if let Some(entry) = app.pane(Side::Remote).and_then(Pane::one) {
-            content = content.push(
-                text(format!(
-                    "«{}» verrà rimosso dal server. Questa operazione non può essere annullata.",
-                    entry.name
-                ))
-                .size(14),
-            );
+    if let Action::Delete(side) = action {
+        let Some(targets) = &app.removal else {
+            return back();
+        };
+        let count = targets.entries.len();
+        let origin = if side == Side::Remote {
+            format!("{} · {}", targets.host, targets.folder)
+        } else {
+            format!("Sul computer · {}", targets.folder)
+        };
+        let warning = if side == Side::Local {
+            "Solo gli elementi locali verranno spostati nel Cestino. Il server non verrà modificato."
+        } else if targets.entries.iter().any(|entry| entry.directory) {
+            "L’eliminazione sul server è definitiva. Le cartelle non vuote non vengono rimosse."
+        } else {
+            "L’eliminazione sul server è definitiva. I file locali non verranno modificati."
+        };
+        let mut names = column![].spacing(4).padding([0, 6]);
+        for item in &targets.entries {
+            names = names.push(text(&item.name).size(14));
         }
+        content = content
+            .push(text(origin).size(13).style(muted))
+            .push(title(
+                if count == 1 {
+                    "1 elemento".to_string()
+                } else {
+                    format!("{count} elementi")
+                },
+                14,
+            ))
+            .push(
+                container(scrollable(names))
+                    .max_height(152)
+                    .padding(10)
+                    .width(Fill)
+                    .style(|theme| rail(theme).border(border::rounded(9))),
+            )
+            .push(text(warning).size(14));
     } else {
         content = content.push(
             text_input("", &app.value)
@@ -369,7 +400,7 @@ fn dialog(app: &App, action: Action) -> Ui<'_> {
                 .style(input_style),
         );
     }
-    let confirm: Ui = if action == Action::Delete {
+    let confirm: Ui = if matches!(action, Action::Delete(_)) {
         button(ok)
             .on_press(Message::Confirm)
             .style(|t: &Theme, s| button::Style {

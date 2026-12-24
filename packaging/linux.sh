@@ -16,7 +16,7 @@ mkdir -p "$app/DEBIAN"
 printf '%s\n' 'Package: filekong' "Version: $version" "Architecture: $arch" \
   'Maintainer: FileKong developers' 'Section: net' 'Priority: optional' \
   'Depends: libc6, libgcc-s1, libdbus-1-3, libxkbcommon0, libwayland-client0, libx11-6, libx11-xcb1, libxcb1' \
-  'Recommends: xdg-desktop-portal, gnome-keyring' \
+  'Recommends: xdg-desktop-portal, gnome-keyring, libglib2.0-bin' \
   'Description: Native desktop file transfer client' > "$app/DEBIAN/control"
 dpkg-deb --root-owner-group --build "$app" "dist/filekong_${version}_${arch}.deb"
 dpkg-deb --info "dist/filekong_${version}_${arch}.deb"

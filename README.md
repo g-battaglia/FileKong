@@ -29,6 +29,7 @@ Successful sessions appear under **Recenti**. Pin an endpoint with **Aggiungi ai
 | S3-compatible storage | 443 | HTTPS endpoint, bucket, region and access keys. Prefixes are not directories. |
 
 - Independent server tabs, searchable lists, multi-selection, hidden files, sorting, compact rows and optional metadata columns.
+- Right-click a file (or Control-click on macOS) for actions on the current selection. Review up to 100 items per deletion. Remote deletion is permanent and never recursive. Local items go to the system Trash (requires `gio` on Linux). If Trash is unavailable, FileKong leaves them in place.
 - File and directory transfers with bounded buffers, pause, cancellation, queue priority, per-server concurrency and bandwidth settings. Interrupted jobs can be restarted manually after reopening the app.
 - Explicit image and UTF-8 text previews, without executing remote content. Folder comparison proposes missing items; it does not delete or automatically resolve conflicting versions.
 - Profiles, bookmarks and pending work are local SQLite data. Appearance preferences live in `view.toml`. Password storage is opt-in using macOS Keychain or Linux Secret Service. Without a working keyring, secrets remain in memory.

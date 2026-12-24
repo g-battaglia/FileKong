@@ -253,6 +253,9 @@ impl App {
         let Page::Action(action) = self.page else {
             return Task::none();
         };
+        if let Action::Delete(side) = action {
+            return self.confirm_removal(side);
+        }
         let Some(tab) = self.tabs.get(self.active) else {
             return Task::none();
         };
@@ -270,9 +273,7 @@ impl App {
         let id = tab.id;
         let access = tab.access.clone();
         let value = self.value.clone();
-        if action != Action::Delete
-            && (parent.child(&value).is_err() || tab.pane.entries.iter().any(|e| e.name == value))
-        {
+        if parent.child(&value).is_err() || tab.pane.entries.iter().any(|e| e.name == value) {
             return self.warn("Nome già presente o non valido");
         }
         self.page = Page::Files;
@@ -284,11 +285,7 @@ impl App {
                 }
                 let entry = entry.ok_or(Error::Invalid("Seleziona un elemento"))?;
                 let path = parent.child(&entry.name)?;
-                if action == Action::Delete {
-                    session.remove(&path, entry.directory).await
-                } else {
-                    session.rename(&path, &parent.child(&value)?).await
-                }
+                session.rename(&path, &parent.child(&value)?).await
             },
             move |result: Result<(), Error>| {
                 Message::Changed(id, result.map_err(|e| e.to_string()))
@@ -298,7 +295,17 @@ impl App {
     /// Handles only keyboard events not consumed by a text field.
     pub(super) fn event(&mut self, event: iced::Event) -> Task<Message> {
         match event {
-            iced::Event::Window(window::Event::Resized(size)) => self.size = size,
+            iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
+                self.pointer = position
+            }
+            iced::Event::Window(window::Event::Resized(size)) => {
+                self.size = size;
+                self.menu = None;
+            }
+            iced::Event::Window(window::Event::Unfocused) => {
+                self.menu = None;
+                self.modifiers = keyboard::Modifiers::default();
+            }
             iced::Event::Window(window::Event::FileDropped(file)) if self.page == Page::Files => {
                 if let Some(tab) = self.tabs.get(self.active)
                     && let Ok(path) = RemotePath::try_from(tab.pane.path.clone())
@@ -308,6 +315,9 @@ impl App {
             }
             iced::Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => self.modifiers = m,
             iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
+                if self.menu.take().is_some() {
+                    return Task::none();
+                }
                 if key == Key::Named(Named::Tab) {
                     return if modifiers.shift() {
                         operation::focus_previous()

@@ -84,20 +84,20 @@ enum Page {
     View,
     /// Contextual file actions and inspection results.
     Tools,
-    /// Confirmation for a remote action.
+    /// Confirmation for a file operation.
     Action(Action),
     /// Explicit decision when work is still queued.
     Closing,
 }
-/// Server actions requiring a validated name or explicit confirmation.
+/// File actions requiring a validated name or explicit confirmation.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Action {
     /// Create a child directory.
     Folder,
     /// Rename the selected entry.
     Rename,
-    /// Remove the selected entry.
-    Delete,
+    /// Confirm deletion or moving a local selection to Trash.
+    Delete(Side),
     /// Navigate via an editable absolute path.
     Path,
 }
@@ -248,17 +248,23 @@ enum Message {
     Select(Side, usize),
     /// Open a folder, or show details for a file.
     Open(Side, usize),
-    /// Open the contextual tools for the selection.
-    Tools(Option<usize>),
+    /// Open the menu for the clicked row, preserving an existing group selection.
+    Context(Side, usize),
+    /// Dismiss a context menu without acting on the underlying row.
+    CloseMenu,
+    /// Open the tools page for the selection.
+    Tools,
     /// Inspect the current item or folder.
     Inspect(update::tools::Inspect),
     /// Complete an inspection if still current.
     Report(u64, Arc<update::tools::Report>),
     /// Confirm copies of absent files in the requested direction.
     Apply(Option<Direction>),
-    /// Copy the selected full remote path.
-    Clipboard,
-    /// Open a remote operation dialog.
+    /// Copy the selected full paths, one per line.
+    Clipboard(Side),
+    /// Report the result of a confirmed batch and refresh its original pane.
+    Removed(Side, u64, String, Result<(), String>),
+    /// Open a file operation dialog.
     Action(Action),
     /// Confirm a pending action.
     Confirm,
@@ -324,6 +330,12 @@ struct App {
     focus: Side,
     /// Modifiers for mouse selection.
     modifiers: keyboard::Modifiers,
+    /// Last cursor location in logical window coordinates.
+    pointer: iced::Point,
+    /// Anchor fixed at the secondary click, never following subsequent movement.
+    menu: Option<(Side, iced::Point)>,
+    /// Immutable targets shown in the confirmation dialog.
+    removal: Option<update::removal::Removal>,
     /// Outstanding and recently completed transfers.
     jobs: Vec<Item>,
     /// Latest diagnostic, dismissible.
@@ -374,6 +386,9 @@ impl App {
                 local: Pane::default(),
                 focus: Side::Remote,
                 modifiers: keyboard::Modifiers::default(),
+                pointer: iced::Point::ORIGIN,
+                menu: None,
+                removal: None,
                 jobs: vec![],
                 notice: None,
                 value: String::new(),
@@ -420,7 +435,19 @@ impl App {
     /// No polling or animation clock while idle.
     fn subscriptions(&self) -> Subscription<Message> {
         let mut events = vec![
-            iced::event::listen().map(Message::Event),
+            iced::event::listen_with(|event, status, _| {
+                // Hovering a scrollable can consume pointer events. Always retain
+                // window coordinates, but never steal keys from focused fields.
+                if matches!(
+                    event,
+                    iced::Event::Mouse(iced::mouse::Event::CursorMoved { .. })
+                ) || status == iced::event::Status::Ignored
+                {
+                    Some(Message::Event(event))
+                } else {
+                    None
+                }
+            }),
             iced::system::theme_changes().map(Message::SystemTheme),
             window::close_requests().map(|_| Message::Close),
         ];
